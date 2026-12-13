@@ -1,0 +1,18 @@
+# Paths are relative to this configuration file. Copy to project root and adjust paths.
+vault = "MemoryVault"
+data_dir = "../.memory-bridge/example"
+exclude = ["Private/**", "Secrets/**"]
+chunk_chars = 1200
+max_note_bytes = 2000000
+embeddings = "none"
+
+# Enable after: uv sync --extra semantic && uv run --extra semantic memory model-download
+# embeddings = "sentence-transformers"
+# model_path = "../.memory-bridge/models/multilingual-e5-small"
+# embedding_revision = "paste revision returned by model-download"
+
+# Alternative: local Ollama. Disable its cloud features and use a local model.
+# embeddings = "ollama"
+# ollama_url = "http://127.0.0.1:11434"
+# embedding_model = "your-local-embedding-model"
+# embedding_revision = "1"

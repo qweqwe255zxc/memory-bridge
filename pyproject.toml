@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "memory-bridge-local"
+version = "0.1.0"
+description = "Local, provider-independent AI memory backed by an Obsidian vault"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["codex", "obsidian", "mcp", "markdown", "project-memory"]
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "filelock>=3.16,<4",
+  "httpx>=0.28,<1",
+  "mcp>=1.20,<2",
+  "pydantic>=2.10,<3",
+  "PyYAML>=6.0.2,<7",
+  "snowballstemmer>=3,<4",
+  "uvicorn>=0.34,<1",
+]
+
+[project.urls]
+Repository = "https://github.com/qweqwe255zxc/memory-bridge"
+Issues = "https://github.com/qweqwe255zxc/memory-bridge/issues"
+Changelog = "https://github.com/qweqwe255zxc/memory-bridge/blob/main/CHANGELOG.md"
+
+[dependency-groups]
+dev = ["pytest>=8.3,<10", "ruff>=0.11,<1"]
+
+[project.optional-dependencies]
+semantic = ["sentence-transformers>=5,<6"]
+
+[project.scripts]
+memory-bridge = "memory_bridge.cli:main"
+memory = "memory_bridge.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/memory_bridge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src/memory_bridge/**/*.py",
+  "/tests/**/*.py",
+  "/scripts/*.py",
+  "/docs/*.md",
+  "/docs/demo.gif",
+  "/LICENSE",
+  "/integrations/codex/AGENTS.fragment.md",
+  "/integrations/codex/skill/SKILL.md",
+  "/integrations/codex/skill/scripts/memory.py",
+  "/examples/MemoryVault/**",
+  "/examples/claude-desktop.example.json",
+  "/examples/memory-bridge.example.toml",
+  "/.github/workflows/checks.yml",
+  "/.python-version",
+  "/.gitignore",
+  "/uv.lock",
+  "/*.md",
+]
+exclude = ["**/__pycache__/**", "**/.DS_Store", "**/.obsidian/**", "**/.git/**"]

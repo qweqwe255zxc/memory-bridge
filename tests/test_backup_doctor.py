@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from memory_bridge.backup import Backups
+from memory_bridge.context_export import write_ai_context
+from memory_bridge.diagnostics import doctor
+from memory_bridge.index import MemoryIndex
+from memory_bridge.initialize import initialize_vault
+from memory_bridge.proposals import Proposals
+from memory_bridge.vault import VaultError
+
+from .conftest import write_note
+
+
+def test_backup_restore_includes_private_attachments_and_state(index: MemoryIndex, tmp_path: Path):
+    write_note(index.settings.vault)
+    private = write_note(index.settings.vault, "Private/secret.md", extra="private: true\n")
+    attachment = index.settings.vault / "photo.bin"
+    attachment.write_bytes(bytes(range(256)))
+    state = Proposals(index)
+    identity = state.propose("Pending", "user")["id"]
+    backup = Backups(index.settings).create()
+    output = Backups.restore(backup, tmp_path / "restored")
+    root = Path(output["vault"])
+    assert (root / "Learning.md").read_bytes() == (
+        index.settings.vault / "Learning.md"
+    ).read_bytes()
+    assert (root / "Private/secret.md").read_bytes() == private.read_bytes()
+    assert (root / "photo.bin").read_bytes() == attachment.read_bytes()
+    assert Path(output["state"]).is_file()
+    assert identity.encode() in Path(output["state"]).read_bytes()
+    with pytest.raises(VaultError, match="must not exist"):
+        Backups.restore(backup, tmp_path / "restored")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "vault/../../escape",
+        "/tmp/escape",
+        "vault/a\\b",
+        "vault//a.md",
+        "vault/./a.md",
+    ],
+)
+def test_restore_rejects_traversal(tmp_path: Path, name: str):
+    archive = tmp_path / "bad.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr(name, b"bad")
+        output.writestr(
+            "manifest.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "files": {name: hashlib.sha256(b"bad").hexdigest()},
+                }
+            ),
+        )
+    with pytest.raises(VaultError, match="path"):
+        Backups.restore(archive, tmp_path / "result")
+    assert not (tmp_path / "result").exists()
+
+
+def test_restore_rejects_corrupt_content(tmp_path: Path):
+    archive = tmp_path / "bad.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("vault/one.md", b"wrong")
+        output.writestr(
+            "manifest.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "files": {"vault/one.md": hashlib.sha256(b"original").hexdigest()},
+                }
+            ),
+        )
+    with pytest.raises(VaultError, match="checksum"):
+        Backups.restore(archive, tmp_path / "result")
+    assert not (tmp_path / "result").exists()
+
+
+def test_doctor_detects_corrupt_latest_backup(index: MemoryIndex):
+    backup = Backups(index.settings).create()
+    assert Backups.verify(backup)["files"] == 0
+    backup.write_bytes(b"not a zip")
+    report = doctor(index)
+    assert not report["ok"]
+    assert any("backup" in error.lower() for error in report["errors"])
+
+
+def test_init_idempotent_preserves_user_content(tmp_path: Path):
+    root = tmp_path / "vault"
+    initialize_vault(root, git=True)
+    (root / "01_Profile/About.md").write_text("User content")
+    assert initialize_vault(root)["created"] == []
+    assert (root / "01_Profile/About.md").read_text() == "User content"
+    assert (root / ".git").is_dir()
+    assert (root / "03_Learning/Machine_Learning").is_dir()
+
+
+def test_doctor_duplicate_frontmatter_links_and_index_drift(index: MemoryIndex):
+    write_note(index.settings.vault, "One.md", "[[Missing]]")
+    write_note(index.settings.vault, "Two.md", "Other")
+    (index.settings.vault / "Bad.md").write_text("---\ninvalid: [\n---\n")
+    report = doctor(index)
+    assert not report["ok"]
+    assert any("Duplicate id" in e for e in report["errors"])
+    assert any("YAML" in e for e in report["errors"])
+    assert any("wikilink" in e for e in report["warnings"])
+    assert any("differs" in e for e in report["warnings"])
+
+
+def test_ai_context_export_is_excluded_and_backed_up(index: MemoryIndex):
+    initialize_vault(index.settings.vault)
+    write_note(index.settings.vault)
+    result = index.context("PyTorch")
+    output = write_ai_context(index, result.markdown)
+    assert Path(output["backup"]).exists()
+    assert Path(output["path"]).read_text().startswith("---\nmemory_bridge: exclude")
+    write_ai_context(index, result.markdown)
+    assert not any(h.path == "99_System/AI_Context.md" for h in index.search("PyTorch").hits)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "User authored context",
+        "User wrote a guide\n```yaml\nmemory_bridge: exclude\n```",
+    ],
+)
+def test_ai_context_refuses_user_authored_file(index: MemoryIndex, content: str):
+    target = index.settings.vault / "99_System/AI_Context.md"
+    target.parent.mkdir()
+    target.write_text(content)
+    with pytest.raises(ValueError, match="user-authored"):
+        write_ai_context(index, "Generated")
+    assert target.read_text() == content
+
+
+def test_init_does_not_follow_dangling_gitignore(tmp_path: Path):
+    root = tmp_path / "vault"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    (root / ".gitignore").symlink_to(outside)
+    initialize_vault(root)
+    assert not outside.exists()

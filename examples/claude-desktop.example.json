@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "memory-bridge": {
+      "command": "/ABSOLUTE/PROJECT/.venv/bin/memory",
+      "args": ["--config", "/ABSOLUTE/PROJECT/memory-bridge.toml", "mcp"]
+    }
+  }
+}

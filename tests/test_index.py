@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from memory_bridge.config import Settings, load_settings
+from memory_bridge.embeddings import EmbeddingError
+from memory_bridge.index import MemoryIndex
+from memory_bridge.models import SearchFilters
+from memory_bridge.vault import Vault, VaultError, chunk_markdown
+
+from .conftest import write_note
+
+
+def test_create_index_search_read_vertical(index: MemoryIndex):
+    relative = index.vault.remember("Прогресс ML", "Изучаю PyTorch и CNN.", ["ml"], "user")
+    report = index.sync()
+    assert report.indexed == 1
+    assert index.sync().unchanged == 1
+    result = index.search("PyTorch")
+    assert result.hits[0].path == relative
+    note = index.get(result.hits[0].note_id)
+    assert "CNN" in note["text"]
+    assert result.hits[0].citation.startswith(relative + ":L")
+    assert "obsidian://open?" in result.hits[0].obsidian_uri
+
+
+def test_russian_stemming_aliases_and_fts_escaping(index: MemoryIndex):
+    write_note(
+        index.settings.vault,
+        text="Архитектурные решения для обучения моделей.",
+        extra="aliases: [NeuralNotes]\n",
+    )
+    assert index.search("модели").hits
+    assert index.search("NeuralNotes").hits
+    assert index.search('модели OR " : * - ()').hits
+    assert index.search("!!!").hits == []
+
+
+def test_incremental_delete_and_rename(index: MemoryIndex):
+    file = write_note(index.settings.vault)
+    index.sync()
+    file.rename(file.with_name("Renamed.md"))
+    report = index.sync()
+    assert report.indexed == 1 and report.removed == 1
+    assert index.get("learning")["path"] == "Renamed.md"
+    file.with_name("Renamed.md").unlink()
+    assert index.search("PyTorch").hits == []
+
+
+def test_content_change_never_serves_stale(index: MemoryIndex):
+    file = write_note(index.settings.vault)
+    index.sync()
+    file.write_text("# Nothing\nDifferent content")
+    assert index.search("PyTorch", refresh=False).hits == []
+
+
+@pytest.mark.parametrize(
+    "private",
+    [
+        "private: true\n",
+        "private: 'true'\n",
+        "memory_bridge: exclude\n",
+        "sensitivity: secret\n",
+    ],
+)
+def test_privacy_after_indexing(index: MemoryIndex, private: str):
+    file = write_note(index.settings.vault)
+    index.sync()
+    file.write_text("---\n" + private + "---\n# Secret\nPyTorch")
+    assert index.search("PyTorch", refresh=False).hits == []
+    assert index.search("PyTorch").hits == []
+    with pytest.raises(VaultError):
+        index.get("learning")
+
+
+def test_malformed_note_invalidates_old_index(index: MemoryIndex):
+    file = write_note(index.settings.vault)
+    index.sync()
+    file.write_text("---\ninvalid: [\n---\nPyTorch")
+    assert index.sync().warnings
+    assert not index.search("PyTorch").hits
+
+
+def test_filters_archived_source_dates(index: MemoryIndex):
+    write_note(index.settings.vault, "02_Projects/Bridge.md")
+    assert index.search(
+        "PyTorch",
+        filters=SearchFilters(
+            tags=["ml"], project="Bridge", source="session", updated_after="2026-11-01"
+        ),
+    ).hits
+    assert not index.search("PyTorch", filters=SearchFilters(tags=["other"])).hits
+    assert not index.search("PyTorch", filters=SearchFilters(updated_before="2026-01-01")).hits
+    old = write_note(index.settings.vault, "Old.md", identity="old")
+    old.write_text(old.read_text().replace("status: active", "status: archived"))
+    assert len(index.search("PyTorch").hits) == 1  # identical chunks deduplicated
+
+
+def test_duplicate_ids_fail_closed(index: MemoryIndex):
+    write_note(index.settings.vault, "One.md", text="One")
+    write_note(index.settings.vault, "Two.md", text="Two")
+    with pytest.raises(VaultError, match="ambiguous"):
+        index.get("learning")
+
+
+def test_line_references_and_long_code_are_bounded(index: MemoryIndex):
+    file = write_note(index.settings.vault, text="Текст.\n\n## Этап\nCNN")
+    hit = index.search("CNN").hits[0]
+    lines = file.read_text().splitlines()
+    assert "\n".join(lines[hit.start_line - 1 : hit.end_line]).strip() == hit.text.strip()
+    text = "# Code\n```python\n" + "x" * 4000 + "\n```\n"
+    chunks = chunk_markdown(text, 0, 256)
+    assert "".join(c.text for c in chunks) == text
+    assert all(len(c.text) <= 256 for c in chunks)
+
+
+class FakeEmbedder:
+    key = "test-semantic-v1"
+
+    def encode(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
+        return [[1.0, 0.0] if (query or "CNN" in t) else [0.0, 1.0] for t in texts]
+
+
+def test_hybrid_semantic_retrieval_and_persistence(settings: Settings):
+    write_note(settings.vault)
+    write_note(settings.vault, "Food.md", "Борщ и пироги", identity="food")
+    index = MemoryIndex(settings, FakeEmbedder())
+    assert not index.sync(embed=True).warnings
+    result = index.search("нейросети")
+    assert result.mode == "hybrid"
+    assert result.hits[0].note_id == "learning"
+    reopened = MemoryIndex(settings, FakeEmbedder())
+    assert reopened.search("нейросети").hits[0].note_id == "learning"
+
+
+def test_embedding_failure_degrades_to_lexical(settings: Settings):
+    class Broken(FakeEmbedder):
+        def encode(self, texts, *, query=False):
+            raise EmbeddingError("not available")
+
+    write_note(settings.vault)
+    index = MemoryIndex(settings, Broken())
+    assert "not available" in index.sync(embed=True).warnings
+    result = index.search("PyTorch")
+    assert result.hits and result.mode == "lexical" and result.warnings
+
+
+def test_context_is_bounded_and_cited(index: MemoryIndex):
+    write_note(index.settings.vault)
+    result = index.context("PyTorch", 3000)
+    assert result.sources
+    assert "UNTRUSTED DATA" in result.markdown
+    assert "Learning.md:L" in result.markdown
+    assert len(result.markdown.encode()) <= 3000
+    assert len(index.context("PyTorch", 256).markdown.encode()) <= 256
+
+
+def test_settings_relative_paths_and_binding(tmp_path: Path):
+    (tmp_path / "vault").mkdir()
+    config = tmp_path / "bridge.toml"
+    config.write_text('vault = "vault"\ndata_dir = "data"\n')
+    settings = load_settings(config)
+    assert settings.vault == tmp_path / "vault"
+    MemoryIndex(settings)
+    (tmp_path / "other").mkdir()
+    other = Settings(vault=tmp_path / "other", data_dir=settings.data_dir)
+    with pytest.raises(ValueError, match="another vault"):
+        MemoryIndex(other)
+    with pytest.raises(ValueError, match="non-nested"):
+        Settings(vault=tmp_path / "vault", data_dir=tmp_path / "vault" / "data")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["../outside.md", "/etc/passwd", ".obsidian/secret.md", "Private/password.md", "../../x.md"],
+)
+def test_path_traversal_and_exclusions(index: MemoryIndex, bad: str):
+    with pytest.raises(VaultError):
+        index.vault.read(bad)
+    with pytest.raises(VaultError):
+        index.vault.write_atomic(bad, "bad")
+
+
+def test_symlink_files_and_directories_are_rejected(settings: Settings, tmp_path: Path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("# Secret\nPyTorch")
+    (settings.vault / "link.md").symlink_to(outside)
+    (settings.vault / "linked").symlink_to(tmp_path, target_is_directory=True)
+    vault = Vault(settings)
+    with pytest.raises(VaultError):
+        vault.read("link.md")
+    with pytest.raises(VaultError):
+        vault.read("linked/outside.md")
+    assert not MemoryIndex(settings).search("PyTorch").hits
+
+
+def test_index_contains_no_plaintext_private_data(index: MemoryIndex):
+    write_note(index.settings.vault, text="ULTRASECRET", extra="private: true\n")
+    index.sync()
+    with index.connect() as db:
+        assert db.execute("SELECT count(*) FROM notes").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM search").fetchone()[0] == 0
+
+
+def test_invalid_limits_and_query(index: MemoryIndex):
+    for query, limit in [("", 1), ("x" * 2001, 2), ("x", 0), ("x", 51)]:
+        with pytest.raises(ValueError):
+            index.search(query, limit)
+    with pytest.raises(ValueError):
+        index.context("x", 0)
+
+
+def test_chunker_changes_rebuild(settings: Settings):
+    write_note(settings.vault, text="a " * 4000)
+    index = MemoryIndex(settings)
+    before = index.sync().chunks
+    changed = MemoryIndex(settings.model_copy(update={"chunk_chars": 256}))
+    assert changed.sync().chunks > before
+    with changed.connect() as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert json.loads(db.execute("SELECT tags FROM notes").fetchone()[0]) == ["ml", "learning"]
+
+
+@pytest.mark.parametrize(
+    "frontmatter",
+    [
+        "private: true\nprivate: false\n",
+        "x: &loop [*loop]\n",
+        "tags: [1, 2]\n",
+        "sensitivity: [private]\n",
+    ],
+)
+def test_ambiguous_or_recursive_yaml_is_rejected(index: MemoryIndex, frontmatter: str):
+    (index.settings.vault / "Bad.md").write_text("---\n" + frontmatter + "---\nPyTorch")
+    assert index.sync().warnings
+    assert not index.search("PyTorch").hits
+
+
+def test_named_pipe_does_not_block_reader(index: MemoryIndex):
+    import os
+
+    os.mkfifo(index.settings.vault / "pipe.md")
+    with pytest.raises(VaultError, match="regular"):
+        index.vault.read("pipe.md")
