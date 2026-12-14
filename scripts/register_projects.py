@@ -24,8 +24,8 @@ def register(registry: Path, config: Path, *, apply: bool = False) -> list[dict]
             project=row["name"],
             kind="registration",
             summary=(
-                "Проект зарегистрирован в Codex. Известны название и местоположение. "
-                "Итоги старых чатов, решения и задачи ещё не импортированы."
+                "Codex registered the project name and location. "
+                "Earlier session summaries, decisions and tasks have not been imported."
             ),
             source=f"codex:project-registry/{row['project_id']}",
             artifacts=[row["path"]] if row.get("path") else [],

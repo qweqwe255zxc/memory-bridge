@@ -6,15 +6,20 @@ the locked semantic extra in a separate environment, set
 `MEMORY_BRIDGE_TEST_MODEL` to an existing local model and enable
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
 
-## Local release checks
+## Local release checks for v0.2.0
 
-Checked on macOS arm64 with Python 3.12.13 and uv 0.12.1. The stdio client
+On macOS arm64 with Python 3.12.13 and uv 0.12.1, all 115 tests passed with
+the local multilingual E5 model. The suite includes cross-language duplicate
+detection, revision lookup and practice ratings. The smoke test passed with
+both lexical and hybrid search, including backup, restore and diagnostics.
+
+The stdio client
 saved a synthetic decision and next step in Markdown, then retrieved them
 from a new server. Rebuilding the index kept the same path, pending proposal
 and history. The tests also exercise separate projects, duplicate requests
 and read-only Personal OS.
 
-## Two independent chat checks
+## Earlier client checks for v0.1.0
 
 Two authenticated Codex CLI sessions used the temporary server registration
 and the shipped instructions, with built-in memory disabled. The first
@@ -31,3 +36,19 @@ For a new release, repeat the demo with a wheel installed outside the source
 tree. Compare the package path against the new environment. Inspect all source
 and wheel members including metadata, then verify the README in a clean copy.
 Use the [two chat prompts](../README.md) in a separate signed-in test profile.
+
+## Regenerate the demo
+
+Capture a fresh synthetic run in a disposable source copy. On macOS, use the
+following commands. On other platforms, supply an equivalent monospaced font.
+
+```sh
+log=$(mktemp)
+uv run --locked python scripts/demo.py > "$log"
+uv run --no-project --with pillow==13.0.0 python scripts/render_demo.py "$log" \
+  --font /System/Library/Fonts/Menlo.ttc
+```
+
+The optional renderer checks the command output before creating seven frames.
+It shortens the hash in the saved path for readability. Pillow is only needed
+to rebuild this GIF. Inspect each frame before publishing.

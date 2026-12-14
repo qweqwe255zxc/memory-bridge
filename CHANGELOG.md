@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 · 2026-12-14
+
+- Generate templates, project summaries and Personal OS views in English by
+  default. Select Russian with `language = "ru"` or `memory init --language ru`.
+- Recognize existing checkpoints and archived revisions across both languages.
+  Switching languages keeps saved notes and manual edits intact.
+- Follow the English client and architecture guides, try a fictional library
+  catalog and watch a two-process demo generated from a verified run.
+
 ## 0.1.0 · 2026-12-13
 
 First public release.

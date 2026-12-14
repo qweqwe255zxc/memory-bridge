@@ -1,7 +1,7 @@
 ---
 id: example-local-storage
 type: decision
-title: Пример решения о локальном хранении
+title: Catalog storage
 created: '2026-11-16T12:00:00+00:00'
 updated: '2026-11-16T12:00:00+00:00'
 tags: [example, architecture]
@@ -11,9 +11,8 @@ status: active
 sensitivity: public
 ---
 
-# Пример решения о локальном хранении
+# Catalog storage
 
-Вымышленный пример решения: хранить знания в Markdown, а поисковый индекс —
-в SQLite. Причина: простое резервное копирование и переносимость между ИИ.
-
-Проверить после роста vault: время точного векторного поиска и размер индекса.
+Keep each book in a Markdown note and build a SQLite index for fast lookup.
+The notes remain readable when the database is rebuilt. Check search time
+and index size after importing the next collection.

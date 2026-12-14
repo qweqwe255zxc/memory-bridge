@@ -51,16 +51,16 @@ def smoke(model: Path | None) -> dict[str, object]:
             )
         proposal = cli(
             "propose",
-            "Завершил линейную регрессию, начал изучать CNN в PyTorch.",
+            "Imported the catalog into SQLite and started the CSV export.",
             "--title",
-            "Прогресс ML",
+            "Catalog progress",
             "--source",
             "smoke:user-confirmed",
         )
         assert not list((vault / "00_Inbox").glob("*.md"))
         applied = cli("approve", proposal["id"], "--yes")
         report = cli("index", *(["--embed"] if model else []))
-        result = cli("search", "PyTorch")
+        result = cli("search", "SQLite")
         assert result["hits"][0]["note_id"] == proposal["id"]
 
         async def mcp_roundtrip():
@@ -68,10 +68,10 @@ def smoke(model: Path | None) -> dict[str, object]:
             async with stdio_client(parameters) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
-                    found = await session.call_tool("memory_search", {"query": "PyTorch"})
+                    found = await session.call_tool("memory_search", {"query": "SQLite"})
                     fetched = await session.call_tool("memory_get", {"note_id": proposal["id"]})
                     assert not found.isError and not fetched.isError
-                    assert "CNN" in json.dumps(fetched.structuredContent)
+                    assert "CSV" in json.dumps(fetched.structuredContent)
                     return found.structuredContent["mode"]
 
         mode = anyio.run(mcp_roundtrip)

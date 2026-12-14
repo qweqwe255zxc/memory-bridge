@@ -1,148 +1,146 @@
-# Архитектура и границы MVP
+# Architecture and limitations
 
 ```mermaid
 flowchart LR
-    Human[Пользователь] -->|редактирует| Vault[Obsidian Markdown]
-    CLI[CLI] --> Core[Python core]
-    MCP[MCP stdio] --> Core
-    API[API на loopback] --> Core
-    Core -->|безопасное чтение| Vault
-    Vault --> Index[SQLite: метаданные + FTS5 + векторы]
-    Core --> Model[Локальная E5 / Ollama]
-    Core --> State[SQLite: предложения + история]
-    Human -->|preview + approve| State
-    State -->|backup + проверка версии + атомарная запись| Vault
-    Vault --> Backup[Локальный ZIP с manifest SHA-256]
+    User -->|edits| Vault[Markdown vault]
+    CLI --> Core[Python core]
+    MCP[MCP over stdio] --> Core
+    API[Loopback REST API] --> Core
+    Core -->|reads| Vault
+    Vault --> Index[SQLite metadata, FTS5 and vectors]
+    Core --> Model[Local E5 or Ollama]
+    Core --> State[SQLite proposals and history]
+    User -->|preview and approve| State
+    State -->|backup, version check and atomic write| Vault
+    Vault --> Backup[Local ZIP with SHA-256 manifest]
     State --> Backup
 ```
 
-## Данные и независимость
+## What to preserve
 
-Markdown — источник знаний. `index.sqlite3` содержит только перестраиваемые данные:
-пути, идентификаторы, metadata, хеши, фрагменты, FTS и векторы. Его можно удалить
-и построить заново из vault. `state.sqlite3` — постоянное состояние: предложения,
-снимки до и после изменений, журнал. Его удалять для переиндексации нельзя.
-Резервная копия содержит файлы vault и согласованный SQLite backup состояния;
-symlinks и `.git` исключены (историю Git при необходимости копируйте отдельно).
-восстановление всегда идёт в новую папку. Индекс восстанавливается командой `index`.
-Нет зависимости от аккаунта ИИ, внешней БД или облачного хранилища.
+The Markdown vault holds the notes. Memory Bridge can run without an AI account,
+external database or cloud storage.
 
-## Поиск
+| Location | Contents | Recovery |
+| --- | --- | --- |
+| Vault | Markdown, frontmatter, links and attachments | Restore the files from a backup |
+| `index.sqlite3` | Paths, IDs, hashes, metadata, chunks, FTS and vectors | Rebuild with `memory index` |
+| `state.sqlite3` | Pending proposals, before and after snapshots, history | Keep this database when rebuilding the index |
 
-1. Перед поиском синхронизируется индекс; хешируются текущие Markdown-файлы.
-2. Heading-aware разбиение сохраняет номера строк исходного файла, включая frontmatter.
-3. FTS5 индексирует нормализованные русские/английские основы слов, заголовки,
-   aliases и tags. Запрос экранируется как набор литеральных терминов.
-4. Локальная `intfloat/multilingual-e5-small` строит нормализованные векторы.
-   Для неё используются префиксы `query:` и `passage:` согласно model card.
-   Веса скачиваются только отдельной командой. При чтении используется
-   `local_files_only=True`, `trust_remote_code=False`, safetensors и CPU.
-5. Точный cosine scan объединяется с BM25 через Reciprocal Rank Fusion (k=60).
-   Фильтры применяются до отбора кандидатов; дата обновления добавляет до 2% к
-   ранжированию актуальных записей. Архивные/устаревшие записи скрыты по умолчанию.
-6. Перед возвратом проверяется текущий хеш и политика доступа. Устаревший или
-   ставший приватным фрагмент не выдаётся даже при отложенной индексации.
+A backup contains vault files and a consistent SQLite backup of the state
+database. Symlinks and `.git` are excluded. Back up Git history separately.
+Restore into a new directory, inspect it and rebuild its index. Run
+`memory doctor` to check the installation.
 
-Векторный поиск реализован без sqlite-vec: JSON-векторы в SQLite и точный scan
-упрощают переносимость на Apple Silicon и восстановление. Это обоснованный выбор
-для первого личного vault, а не решение для сотен тысяч фрагментов. При росте
-базы следующий шаг — sqlite-vec/ANN с тем же интерфейсом Embedder. Частичная
-индексация векторов и недоступная модель явно отражаются в warnings, FTS остаётся
-работоспособным. Семантическая близость не доказывает истинность факта.
+## Search
 
-При реальной проверке E5-small короткий английский запрос
-`How can I prevent overfitting?` поставил русскую заметку о еде выше заметки о
-переобучении. Более развёрнутый запрос `How do I improve generalization of a
-neural network?` и русский перефраз без общих ключевых слов нашли правильный
-источник. Этот известный предел качества маленькой модели не скрывается:
-проверять ответы по источникам обязательно; до автоматического извлечения фактов
-нужен retrieval-eval на собственных запросах, затем выбор более сильной модели
-и/или reranker. Наличие семантического поиска не означает гарантированную полноту.
+1. Synchronize Markdown files and compare their hashes with the local index.
+2. Split the body at headings while retaining physical line numbers, including
+   the frontmatter offset.
+3. Index English and Russian stems, headings, aliases and tags with SQLite FTS5.
+   Query terms are escaped as literals.
+4. Optionally encode passages with local `intfloat/multilingual-e5-small`.
+   E5 uses `query:` and `passage:` prefixes and normalized vectors. Download
+   weights explicitly. The local loader uses CPU, safetensors,
+   `local_files_only=True` and `trust_remote_code=False`.
+5. Apply filters before ranking. Combine BM25 and exact cosine scores with
+   reciprocal rank fusion (k = 60). Recent updates can add up to 2% to the
+   score. Archived and outdated entries are hidden by default.
+6. Recheck access and the file hash before returning a hit. Discard stale
+   or newly private content even when index refresh was deferred.
 
-## Предложения и актуальность
+Vectors are stored as JSON in SQLite. An exact scan is portable and easy to
+rebuild for a personal vault. Large collections may need an approximate index
+behind the same embedder interface. Warnings indicate missing vectors or an
+unavailable model. Lexical search remains available.
 
-Для важного проектного чата добавлен отдельный сценарий: `Projects` принимает
-структурированный handoff, сохраняет append-only checkpoint в `02_Projects`,
-а `memory_project_context` возвращает последнюю сессию точно выбранного проекта.
-Установленный в Codex навык разрешает такой save только по явному запросу.
-Включение `mcp --allow-project-writes` позволяет применить новый checkpoint
-сразу, сохраняя backup/историю; остальные изменения остаются proposals.
-Регистрационные карточки проектов отделены от сохранённых сессий. Детали —
-[CODEX_PROJECTS.md](CODEX_PROJECTS.md).
+In an earlier E5-small check, “How can I prevent overfitting?” ranked a
+Russian food note above the intended note. “How do I improve generalization
+of a neural network?” and a Russian paraphrase retrieved the intended source.
+Check citations and evaluate representative queries before relying on semantic
+matches. Similarity alone cannot establish that a statement is true.
 
-`propose` ищет похожие фрагменты и сохраняет непроверенное предложение с source,
-confidence=0.5 и кандидатами для проверки. Совпадающий pending-запрос идемпотентен.
-`update` формирует предложение изменения существующей записи. Изменение `append`
-сохраняет старый этап и добавляет датированный прогресс; `status` позволяет
-отметить запись завершённой, устаревшей или архивной. Замена текста также
-сохраняет полную предыдущую версию в истории.
+## Proposals and project history
 
-`possible_conflict` — консервативный сигнал для проверки человеком: есть похожая
-запись или изменяется существующая. MVP не выдаёт его за доказанное логическое
-противоречие. Автоматическое извлечение биографических фактов из произвольного
-текста и классификация истинности не реализованы. Это требует отдельных
-адаптеров/оценки качества и явного включения локального LLM-экстрактора.
+`propose` looks for similar passages and records an unverified suggestion
+with its source, an initial confidence of 0.5 and candidates for review.
+Identical pending requests reuse the proposal. `update` stages a change to an
+existing note. Appending adds dated progress. Replacing the text preserves
+the previous version in history. A status change can mark an entry complete,
+outdated or archived. `possible_conflict` flags a similar entry or a proposed
+edit for review. The bridge does not infer a logical contradiction.
 
-Подтверждение доступно только локальному CLI. Перед записью сохраняется backup,
-журналируется prepared-снимок, затем выполняется атомарная запись и запись applied.
-Если процесс прервался, повторное approve сверяет фактический хеш со снимками и
-либо завершает журналирование, либо безопасно повторяет подготовленную запись.
-Расхождение с обоими снимками блокирует запись для ручной проверки.
+Inspect an ID with `memory preview ID` and approve it locally with
+`memory approve ID --yes`. The bridge creates a backup, records a prepared
+snapshot, writes atomically and records the applied result. After interruption,
+retrying approval compares the actual hash to both snapshots. It can finish
+recording the result or retry the prepared write. A mismatch with both
+versions requires manual review.
 
-## Одновременная работа с Obsidian
+[Project handoffs](CODEX_PROJECTS.md) use a separate append-only path.
+With `--allow-project-writes`, a new checkpoint can be applied immediately.
+Registrations and sessions have distinct types. The payload hash is independent
+of display language. A duplicate must match both its hash and the complete
+English or Russian rendering, including the title. User text is never translated.
 
-FileLock сериализует индексирование и собственные изменения. Предложения привязаны
-к SHA-256 исходной версии. Перед заменой хеш сверяется повторно, запись делается
-через временный файл, fsync и rename. При создании применяется atomic link без
-перезаписи. Переименования и удаления обнаруживаются при следующем sync.
+## Languages and Personal OS
 
-Obsidian не обязан соблюдать FileLock. Между последней проверкой хеша и rename
-остаётся небольшое окно гонки с внешним редактором: переносимого файлового CAS
-нет. История и предшествующий backup уменьшают последствия, но для важных
-массовых изменений следует закрыть редактирование затронутых заметок.
-Backup читает каждый файл с проверкой его версии, но не является глобальным
-моментальным снимком всего vault, если внешний редактор активно меняет файлы.
+Set `language = "en"` (default) or `language = "ru"` per configuration.
+The option controls templates, project headings and Personal OS labels.
+It leaves user content, JSON field names, timestamps and existing files alone.
+Both languages remain searchable. Personal OS dates use Moscow time.
 
-## Конфиденциальность
+New English task and error notes use `00_Inbox/Tasks` and
+`03_Learning/Errors`. Revisions go under `07_Archive/Versions`. Existing
+Russian folders remain readable and updates preserve the original note path.
+Both languages' revision folders appear in history. The managed section ends
+at `<!-- /personal-os -->`. Text below that marker belongs to the user.
 
-- Все скрытые пути, symlinks, `Private/**`, `Secrets/**` исключены из retrieval.
-- `private: true`, `memory_bridge: exclude/false`, sensitivity
-  `private/secret/restricted` закрывают заметку для retrieval.
-- Необязательный YAML не заставляет переписывать обычные Obsidian-заметки.
-  Frontmatter ограничен 64 KB; YAML aliases и повторяющиеся ключи отклоняются,
-  чтобы неоднозначная политика приватности и расширение alias не попадали в индекс.
-  Для заметок без id применяется стабильный UUID от пути; при переименовании
-  такого файла id изменится. Явный id сохраняется при переименовании.
-- MCP работает только через stdio; сетевой transport не публикуется.
-- API слушает 127.0.0.1, проверяет bearer token и Host, CORS не включён.
-- Чтение не изменяет vault; синхронизация меняет локальный индекс.
-- Файловое чтение использует directory descriptors и O_NOFOLLOW.
-- Записки не выполняются как код. Контекст маркирует их как недоверенные данные.
-  Разметка не гарантирует защиту от prompt injection: клиент тоже должен применять
-  свои ограничения инструментов и проверять источники.
-- Индекс/состояние и backup содержат чувствительные данные, хранятся с локальными
-  правами доступа. ZIP не шифруется. Backup включает приватные заметки намеренно.
-  Исключение из retrieval не удаляет старые версии из backup, истории или свободных
-  страниц SQLite. Для защиты диска используйте FileVault и собственную политику хранения.
-- Git не публикует ничего автоматически. Реальный vault и локальные настройки
-  исключены из репозитория приложения. `init --git` создаёт только локальный repo
-  vault без remote и без автоматических commit/push.
+English record values include `fact`, `reported`, `hypothesis`, `suggestion`,
+`decision` and `archive` for the basis, and `independent`, `hint`, `answer` and
+`unsolved` for practice ratings. Legacy Russian values are still accepted.
+Only an independent answer advances the practice interval, once per date.
+See [record validation](../src/memory_bridge/personal/store.py) for other fields.
 
-## Следующие этапы
+## Concurrent editing
 
-Этапы 1–3 реализованы; из этапа 5 включены backup/restore и doctor, необходимые
-для безопасных подтверждаемых изменений. Импорт переписок (этап 4) отложен до
-получения реального экспорта пользователя. Без него нельзя честно подтвердить
-структуру ChatGPT mapping, ветки разговора, Claude messages, вложения и ZIP.
-Команды `import` с заглушкой нет.
+File locks serialize indexing and writes by Memory Bridge. Proposals bind to
+the SHA-256 of the original file. The writer checks it again before replacing
+the file using a temporary file, fsync and rename. New notes use an atomic
+link to avoid overwriting an existing file. The next sync detects renames
+and deletions.
 
-После изучения образцов: адаптеры с version/schema detection, оригиналы отдельно
-от извлечённых фактов, stable conversation/message IDs и хеши для идемпотентности,
-происхождение каждого факта до сообщения, dry-run, backup перед применением,
-локальный явный экстрактор и оценка конфликтов на размеченных примерах.
+External editors can change a file between the last check and rename. Pause
+editing during important bulk updates. Backup verifies individual file
+versions but concurrent edits can still produce a mix of versions across files.
 
-Также вне MVP: OAuth/удалённый MCP, автоматический захват чатов из аккаунтов,
-OCR/PDF/вложения, автоматический merge, UI, шифрование backup, политика ротации
-и гарантированный учёт токенов каждого провайдера. `token_budget` использует
-консервативный лимит UTF-8 байтов самого Markdown-контекста. Это оценка, не
-обещание точного числа токенов или размера всего MCP JSON-ответа.
+## Privacy and trust
+
+- Retrieval skips hidden paths, symlinks and, by default, `Private/**` and
+  `Secrets/**`. A note can opt out with `private: true`, `memory_bridge: exclude`,
+  `memory_bridge: false` or sensitivity `private`, `secret` or `restricted`.
+- Frontmatter is optional and limited to 64 KB. Duplicate keys and YAML aliases
+  are rejected. Without an explicit ID a path-derived UUID changes on rename.
+- MCP uses stdio. The HTTP API binds to 127.0.0.1 and validates a bearer
+  token and the Host header. CORS is disabled. Reading may refresh the local
+  index. File reads use directory descriptors and O_NOFOLLOW.
+- Context marks notes as untrusted. Clients must enforce their own tool
+  permissions and check sources. Review [data access](../SECURITY.md).
+- Backups are unencrypted and deliberately include private notes. Excluding a
+  note from retrieval leaves older copies in history, backups and potentially
+  unused SQLite pages. Protect the vault and data directory with local access
+  controls, disk encryption and a retention policy.
+- `memory init --git` initializes a local repository without a remote. The
+  application never commits or pushes your vault automatically.
+
+## Scope
+
+There is no automatic chat capture or export importer. A future importer needs
+real export samples to handle schema versions, message IDs, conversation
+branches, attachments and provenance. Preserve originals, preview proposed
+changes and test repeated imports before applying them.
+
+Remote MCP, OAuth, OCR, attachment indexing, automatic merging, encrypted
+backups and rotation are outside the current implementation. The context
+budget limits UTF-8 bytes of Markdown. Actual provider token counts and the
+full MCP JSON response size can differ.

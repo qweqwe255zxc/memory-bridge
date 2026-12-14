@@ -24,7 +24,7 @@ def index(settings: Settings) -> MemoryIndex:
 def write_note(
     root: Path,
     path: str = "Learning.md",
-    text: str = "Изучаю PyTorch и CNN.",
+    text: str = "Testing SQLite and CSV export.",
     extra: str = "",
     identity: str = "learning",
 ) -> Path:
@@ -33,7 +33,7 @@ def write_note(
     target.write_text(
         f"---\nid: {identity}\ntitle: Learning\ntype: progress\n"
         "created: '2026-10-01'\nupdated: '2026-11-15'\n"
-        "tags: [ml, learning]\nsource: 'user:session-1'\nconfidence: 0.9\n"
+        "tags: [catalog, learning]\nsource: 'user:session-1'\nconfidence: 0.9\n"
         f"status: active\nsensitivity: personal\n{extra}---\n\n# Learning\n\n{text}\n",
         encoding="utf-8",
     )

@@ -14,4 +14,4 @@ memory_bridge: exclude
 
 # Preferences
 
-Запишите подтверждённые предпочтения.
+List your confirmed preferences.

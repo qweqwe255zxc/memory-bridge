@@ -20,3 +20,12 @@ unless a dependency change is intentional.
 Inspect both archives before distribution. Keep actual profiles, local notes,
 model weights, backups and credentials out of the source tree. The project
 is distributed under the [MIT license](LICENSE).
+
+## Commit privacy
+
+Check both `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` locally.
+Set `git config --local user.email` to your own GitHub noreply address from
+[Email settings](https://github.com/settings/emails). Enable email privacy
+and push blocking there. Review author and committer fields for all outgoing
+commits, including commits created by integrations. Avoid pasting the output
+into issues or CI logs.

@@ -14,4 +14,4 @@ memory_bridge: exclude
 
 # AI Context
 
-Создайте контекст: memory context 'тема' --write-ai-context
+Run `memory context 'topic' --write-ai-context` to build a context file.

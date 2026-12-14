@@ -3,7 +3,7 @@
 [![Checks](https://github.com/qweqwe255zxc/memory-bridge/actions/workflows/checks.yml/badge.svg)](https://github.com/qweqwe255zxc/memory-bridge/actions/workflows/checks.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-31564b)](LICENSE)
 
-[Download v0.1.0](https://github.com/qweqwe255zxc/memory-bridge/releases/tag/v0.1.0) · [Русская версия](README.ru.md) · [Verification](docs/VERIFICATION.md) · [Data access](SECURITY.md)
+[Download v0.2.0](https://github.com/qweqwe255zxc/memory-bridge/releases/tag/v0.2.0) · [Русская версия](README.ru.md) · [Verification](docs/VERIFICATION.md) · [Data access](SECURITY.md)
 
 Save a decision in one Codex chat and pick up the same project in another.
 The handoff is an ordinary Markdown file you can open in Obsidian or any text editor.
@@ -20,7 +20,7 @@ A live chat needs an authenticated Codex client.
 
 ## Get the source
 
-Download the [source kit](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.1.0/Memory-Bridge-source.zip)
+Download the [source kit](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.2.0/Memory-Bridge-source.zip)
 or clone the repository.
 
 ```sh
@@ -62,8 +62,8 @@ uv run --locked python scripts/demo.py
 ```
 
 This command starts a writable MCP server, saves Demo, shuts it down
-and starts a read-only server. It checks the note and citation. The two
-Russian lines mean “Use SQLite” and “Add CSV export”. Look for this final line.
+and starts a read-only server. It checks the note and citation. Both steps print
+“Use SQLite” and “Add CSV export”. The last line confirms the result.
 
 ```text
 PASS   2 MCP processes   /   1 note   /   no changes on read
@@ -139,7 +139,16 @@ Use a separate data directory for each vault. Keep the state database.
 Keep optional Personal OS disabled for the demo. To expose its queries, set
 `personal_os = true` in the TOML file and restart the server. Its record tool
 also needs `personal_writes = true` and project writes. Read-only mode takes
-precedence. Some optional views use Russian labels and Moscow time.
+precedence. Personal OS dates use Moscow time.
+
+## Language
+
+English is the default for new notes, templates and Personal OS views. Use
+`memory init ./MemoryVault --language ru` for Russian templates, or set
+`language = "ru"` in **memory-bridge.toml** and restart the server. Existing
+notes keep their text and paths. You can search English and Russian in either
+mode. See [project handoffs](docs/CODEX_PROJECTS.md), [client setup](docs/CLIENTS.md)
+and [storage and search](docs/ARCHITECTURE.md).
 
 ## Disconnect
 
@@ -153,7 +162,7 @@ settings, your vault, configuration and data folder. Reapply the installer
 with the same configuration to reconnect.
 
 For development see [CONTRIBUTING.md](CONTRIBUTING.md). For CLI examples,
-optional local search, backups and recovery see [the Russian guide](README.ru.md).
+optional local search, backups and recovery see [the architecture guide](docs/ARCHITECTURE.md).
 
 
 ## License

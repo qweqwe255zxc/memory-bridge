@@ -14,4 +14,4 @@ memory_bridge: exclude
 
 # About
 
-Заполните только те сведения, которыми хотите делиться.
+Include only information you want to share.

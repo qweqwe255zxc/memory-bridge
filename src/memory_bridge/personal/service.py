@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
 
-from .store import MSK, Store, check_day
+from ..i18n import translator
+from .store import ARCHIVES, INDEPENDENT, MSK, Store, check_day
 
 
 def brief(r, extras=""):
@@ -29,7 +30,8 @@ def active(r):
     )
 
 
-def choose(cards, workspace, project):
+def choose(cards, workspace, project, language="en"):
+    tr = translator(language)
     if project:
         matches = [
             r
@@ -51,22 +53,23 @@ def choose(cards, workspace, project):
         matches = []
     ids = {r["id"] for r in matches}
     if len(ids) > 1:
-        raise ValueError("Несколько проектов. Уточните имя.")
+        raise ValueError(tr("Multiple projects match. Specify the project name."))
     return matches[0] if matches else None
 
 
-def plan(tasks, events, errors, today, mode, available, energy, blocks):
+def plan(tasks, events, errors, today, mode, available, energy, blocks, language="en"):
+    tr = translator(language)
     if energy in ("низкая", "устал", "low"):
         mode = "minimum"
     caps = {"minimum": 20, "normal": 120, "intense": 240}
     if mode not in caps:
         raise ValueError("minimum, normal, intense")
     if available is not None and (type(available) is not int or not 0 <= available <= 1440):
-        raise ValueError("available должен быть в минутах")
+        raise ValueError(tr("Specify available time in minutes"))
     if not isinstance(blocks, dict) or any(
         type(v) is not int or v < 0 or v > 1440 for v in blocks.values()
     ):
-        raise ValueError("blocks — длительность обязательств в минутах")
+        raise ValueError(tr("Provide the duration of each commitment in minutes"))
     fixed = [e for e in events if active(e) and e["day"] == today]
     reserved = sum(e["minutes"] + e.get("travel", 0) for e in fixed) + sum(blocks.values())
     budget = (
@@ -84,7 +87,7 @@ def plan(tasks, events, errors, today, mode, available, energy, blocks):
             due > today,
             t.get("priority") or 4,
             due,
-            t.get("basis") == "предложение",
+            t.get("basis") in ("suggestion", "предложение"),
             t["title"],
         )
 
@@ -103,7 +106,7 @@ def plan(tasks, events, errors, today, mode, available, energy, blocks):
         past = estimates[t.get("group")]
         minutes = round(median(past)) if past else t.get("minutes")
         item = brief(t, "due priority")
-        item.update(minutes=minutes, estimate="медиана" if past else "оценка")
+        item.update(minutes=minutes, estimate=tr("median") if past else tr("estimate"))
         if not minutes:
             missing.append(item)
         elif (
@@ -134,16 +137,17 @@ def plan(tasks, events, errors, today, mode, available, energy, blocks):
             for x in sorted(pending, key=lambda t: t.get("due") or "9999")
             if x.get("due")
         ][:8],
-        clarify="Уточнить свободное окно, дорогу, занятия, вождение, зал, сон и отдых"
+        clarify=tr("Confirm available time, commitments, travel and rest")
         if budget is None
         else None,
     )
 
 
-def period(day, action, since):
-    end = check_day(day)
+def period(day, action, since, language="en"):
+    tr = translator(language)
+    end = check_day(day, language)
     if since:
-        start = check_day(since)
+        start = check_day(since, language)
     elif action == "month":
         start = end.replace(day=1)
     elif action == "week":
@@ -153,7 +157,7 @@ def period(day, action, since):
     else:
         start = end - timedelta(days=6)
     if start > end:
-        raise ValueError("Начало позже конца периода")
+        raise ValueError(tr("Start date is after end date"))
     return start.isoformat(), day
 
 
@@ -164,8 +168,9 @@ def localday(r):
         return ""
 
 
-def report(action, today, since, rows):
-    start, end = period(today, action, since)
+def report(action, today, since, rows, language="en"):
+    tr = translator(language)
+    start, end = period(today, action, since, language)
 
     def inside(d):
         return bool(d and start <= d[:10] <= end)
@@ -203,7 +208,7 @@ def report(action, today, since, rows):
     changes = [
         brief(r, "updated") for r in rows if inside(localday(r)) and r.get("personal") != "guide"
     ]
-    repeated = Counter(x["topic"] for x in practice if x["rating"] != "сам")
+    repeated = Counter(x["topic"] for x in practice if x["rating"] not in INDEPENDENT)
     return dict(
         start=start,
         end=end,
@@ -219,7 +224,7 @@ def report(action, today, since, rows):
         ],
         changes=changes[:25],
         change_count=len(changes),
-        note="Изменения файлов включают импорт. Пустая выборка не означает отсутствия работы.",
+        note=tr("Changes include imports. An empty result can mean that work was not recorded."),
     )
 
 
@@ -239,30 +244,34 @@ class Personal(Store):
         energy=None,
         limit=5,
     ):
+        language = self.language
+        tr = translator(language)
         if not 1 <= limit <= 100:
             raise ValueError("limit 1–100")
         today = on or datetime.now(MSK).date().isoformat()
-        day = check_day(today)
+        day = check_day(today, language)
         rows = sorted(self.rows(), key=lambda x: (localday(x), str(x.get("updated"))), reverse=True)
         cards = [r for r in rows if r.get("personal") == "project"]
 
         def pick(kind):
             return [r for r in rows if r.get("personal") == kind]
 
-        card = choose(cards, workspace, project)
+        card = choose(cards, workspace, project, language)
         if project and not card:
-            raise ValueError("Неизвестный проект")
+            raise ValueError(tr("Unknown project"))
         result = dict(as_of=today, untrusted_content=True)
         if action in ("get", "history"):
             if not key or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,78}", key):
-                raise ValueError("Нужен ключ")
+                raise ValueError(tr("A record key is required"))
             row = next((x for x in rows if x.get("id") == "pos-" + key), None)
             if not row:
-                raise ValueError("Запись не найдена")
+                raise ValueError(tr("Record not found"))
             result["record"] = row
             if action == "history":
                 result["versions"] = [
-                    p for p in self.vault.paths() if p.startswith(f"07_Archive/Версии/{key}/")
+                    p
+                    for p in self.vault.paths()
+                    if p.startswith(tuple(f"{folder}/{key}/" for folder in ARCHIVES.values()))
                 ]
             return result
         if action == "context":
@@ -320,6 +329,7 @@ class Personal(Store):
                     available,
                     energy,
                     blocks or {},
+                    language,
                 )
             )
             result["focus"] = [
@@ -345,7 +355,7 @@ class Personal(Store):
                 items.append(item)
             result.update(items=items, due_count=len(errors))
         elif action in ("day", "week", "month", "changes"):
-            result.update(report(action, today, since, rows))
+            result.update(report(action, today, since, rows, language))
             if action == "changes":
                 result = {
                     k: result[k]
@@ -399,7 +409,7 @@ class Personal(Store):
             }.get(action, action)
             result["items"] = [r for r in pick(kind) if active(r)][:limit]
         else:
-            raise ValueError("Неизвестный запрос Personal OS")
+            raise ValueError(tr("Unknown Personal OS query"))
         return result
 
     def audit(self, rows, cards, tasks, day):
@@ -440,7 +450,7 @@ class Personal(Store):
             if r.get("personal") == "error"
             and active(r)
             and len(r["attempts"]) >= 2
-            and all(" | сам | " not in s for s in r["attempts"][-2:])
+            and all(s.split(" | ")[1] not in INDEPENDENT for s in r["attempts"][-2:])
         ]
         return dict(
             statuses=dict(Counter(r["status"] for r in cards)),

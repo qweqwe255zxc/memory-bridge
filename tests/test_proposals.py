@@ -13,12 +13,12 @@ from .conftest import write_note
 
 def test_proposal_preview_approval_history_and_backup(index: MemoryIndex):
     state = Proposals(index)
-    proposal = state.propose("Изучаю PyTorch", "user:confirmed", "ML progress", ["ml"])
+    proposal = state.propose("Testing SQLite", "user:confirmed", "Catalog progress", ["catalog"])
     assert not list(index.settings.vault.rglob("*.md"))
-    assert "Изучаю PyTorch" in state.preview(proposal["id"])["diff"]
+    assert "Testing SQLite" in state.preview(proposal["id"])["diff"]
     approved = state.approve(proposal["id"])
     assert approved["status"] == "applied"
-    assert index.search("PyTorch").hits
+    assert index.search("SQLite").hits
     assert [h["action"] for h in state.history(proposal["id"])] == [
         "proposed",
         "prepared",
@@ -31,22 +31,22 @@ def test_proposal_preview_approval_history_and_backup(index: MemoryIndex):
 
 def test_pending_proposals_deduplicate(index: MemoryIndex):
     state = Proposals(index)
-    one = state.propose("Learn CNN", "user")
-    two = state.propose("Learn CNN", "user")
+    one = state.propose("Export CSV", "user")
+    two = state.propose("Export CSV", "user")
     assert one["id"] == two["id"]
     assert len(state.list()) == 1
 
 
 def test_update_preserves_progress_and_history(index: MemoryIndex):
-    write_note(index.settings.vault, text="Изучаю линейную регрессию.")
+    write_note(index.settings.vault, text="Indexed the catalog.")
     state = Proposals(index)
-    proposal = state.update("learning", Changes(append="Освоил PyTorch, изучаю CNN."), "user")
-    assert "CNN" not in index.get("learning")["text"]
+    proposal = state.update("learning", Changes(append="Added SQLite and CSV support."), "user")
+    assert "CSV" not in index.get("learning")["text"]
     state.approve(proposal["id"])
     note = index.get("learning")
-    assert "линейную регрессию" in note["text"] and "CNN" in note["text"]
+    assert "the catalog" in note["text"] and "CSV" in note["text"]
     prepared = state.history(proposal["id"])[1]
-    assert "CNN" not in prepared["before_content"] and "CNN" in prepared["after_content"]
+    assert "CSV" not in prepared["before_content"] and "CSV" in prepared["after_content"]
 
 
 def test_stale_update_is_never_applied(index: MemoryIndex):
@@ -64,7 +64,7 @@ def test_stale_update_is_never_applied(index: MemoryIndex):
 def test_rejection_and_candidate_conflicts(index: MemoryIndex):
     write_note(index.settings.vault)
     state = Proposals(index)
-    proposal = state.propose("Изучаю PyTorch и CNN.", "ai:unverified")
+    proposal = state.propose("Testing SQLite and CSV export.", "ai:unverified")
     assert proposal["payload"]["possible_conflict"]
     assert proposal["payload"]["possible_duplicate"]
     assert state.conflicts()
@@ -86,7 +86,7 @@ def test_concurrent_approvals_only_create_one_file(index: MemoryIndex):
 
 def test_crash_recovery_after_file_write(index: MemoryIndex, monkeypatch):
     state = Proposals(index)
-    identity = state.propose("Recovery PyTorch", "user")["id"]
+    identity = state.propose("Recovery SQLite", "user")["id"]
     original = state._mark_applied
 
     def crash(_):
@@ -103,7 +103,7 @@ def test_crash_recovery_after_file_write(index: MemoryIndex, monkeypatch):
 
 def test_crash_recovery_before_file_write(index: MemoryIndex, monkeypatch):
     state = Proposals(index)
-    identity = state.propose("Recovery PyTorch", "user")["id"]
+    identity = state.propose("Recovery SQLite", "user")["id"]
     original = index.vault.write_atomic
 
     def crash(*_, **__):
@@ -133,7 +133,7 @@ def test_proposal_input_validation(index: MemoryIndex):
 def test_conflict_tools_do_not_leak_newly_private_candidates(index: MemoryIndex):
     file = write_note(index.settings.vault)
     state = Proposals(index)
-    state.propose("Изучаю PyTorch и CNN.", "user")
+    state.propose("Testing SQLite and CSV export.", "user")
     assert state.conflicts()
     file.write_text(file.read_text().replace("sensitivity: personal", "sensitivity: secret"))
     assert state.conflicts() == []

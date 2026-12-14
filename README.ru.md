@@ -25,9 +25,17 @@ ChatGPT/Claude отложен до получения реальных обра�
 
 ![Сохранение и восстановление Demo через MCP](docs/demo.gif)
 
+## Язык заметок
+
+По умолчанию новые шаблоны, заголовки итогов и представления Personal OS
+создаются на английском. Для русского языка укажите `language = "ru"` в
+`memory-bridge.toml` и перезапустите сервер. Если создаёте хранилище вручную,
+используйте `memory init ./MemoryVault --language ru`. Существующие заметки
+сохраняют свой текст. Поиск понимает оба языка при любой настройке.
+
 ## Установка одной командой на macOS
 
-Скачайте и распакуйте [исходники v0.1.0](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.1.0/Memory-Bridge-source.zip)
+Скачайте и распакуйте [исходники v0.2.0](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.2.0/Memory-Bridge-source.zip)
 или выполните команды ниже.
 
 ```sh
@@ -78,7 +86,7 @@ uv run --locked memory --help
 Для нового vault выполните команды ниже.
 
 ```bash
-uv run memory init ./MemoryVault --git
+uv run memory init ./MemoryVault --git --language ru
 uv run memory index
 ```
 
@@ -91,6 +99,7 @@ uv run memory index
 
 ```toml
 vault = "/path/to/your/Obsidian Vault"
+language = "ru"
 data_dir = ".memory-bridge/local"
 embeddings = "none"
 exclude = ["Private/**", "Secrets/**"]
@@ -106,7 +115,7 @@ exclude = ["Private/**", "Secrets/**"]
 
 ```bash
 uv run memory --config examples/memory-bridge.example.toml index
-uv run memory --config examples/memory-bridge.example.toml search "PyTorch"
+uv run memory --config examples/memory-bridge.example.toml search "SQLite"
 ```
 
 В `examples/MemoryVault` находятся явно вымышленные учебные записи. Пустые
@@ -116,13 +125,13 @@ uv run memory --config examples/memory-bridge.example.toml search "PyTorch"
 ## Создать заметку → найти → получить через MCP
 
 ```bash
-uv run memory propose "Завершил линейную регрессию, изучаю CNN в PyTorch" \
-  --title "Прогресс ML" --tag ml --source "user:подтверждено-мной"
+uv run memory propose "Загрузил каталог в SQLite, добавляю экспорт CSV" \
+  --title "Каталог книг" --tag catalog --source "user:подтверждено-мной"
 # Скопируйте id из ответа.
 uv run memory preview PROPOSAL_ID
 uv run memory approve PROPOSAL_ID --yes
 uv run memory index
-uv run memory search "PyTorch"
+uv run memory search "SQLite"
 uv run memory get NOTE_ID
 uv run memory mcp
 ```
@@ -157,8 +166,8 @@ embedding_revision = "REVISION_FROM_MODEL_DOWNLOAD"
 
 ```bash
 uv run --extra semantic memory index --embed
-uv run --extra semantic memory search "На каком этапе изучения нейросетей я остановился?"
-uv run --extra semantic memory search "PyTorch" --tag ml --source user \
+uv run --extra semantic memory search "Как выгрузить список книг?"
+uv run --extra semantic memory search "SQLite" --tag catalog --source user \
   --updated-after 2026-01-01
 ```
 
@@ -185,7 +194,7 @@ Backend возвращает источники, а не генерирует б
 uv run memory proposals
 uv run memory conflicts
 uv run memory update NOTE_ID \
-  --changes '{"append":"Освоил PyTorch; текущая тема — CNN"}' --source "user:прогресс"
+  --changes '{"append":"Добавил экспорт из SQLite в CSV"}' --source "user:прогресс"
 uv run memory preview PROPOSAL_ID
 uv run memory approve PROPOSAL_ID --yes
 uv run memory history PROPOSAL_ID
@@ -204,8 +213,8 @@ uv run memory watch --interval 5
 Переносимый контекст для любого чата:
 
 ```bash
-uv run --extra semantic memory context "Продолжить изучение ML" --token-budget 3000
-uv run --extra semantic memory context "Продолжить изучение ML" --write-ai-context
+uv run --extra semantic memory context "Продолжить работу над каталогом" --token-budget 3000
+uv run --extra semantic memory context "Продолжить работу над каталогом" --write-ai-context
 ```
 
 Первая команда пишет Markdown в stdout. Вторая явно обновляет только

@@ -21,17 +21,17 @@ from memory_bridge.proposals import Proposals
 from memory_bridge.vault import VaultError
 
 
-def checkpoint(project: str = "Tournament", summary: str = "Started bracket editor"):
+def checkpoint(project: str = "Library", summary: str = "Started the catalog editor"):
     return ProjectCheckpoint(
         project=project,
         summary=summary,
-        goal="Run a local tournament",
-        completed=["Bracket editor skeleton"],
+        goal="Build a searchable library",
+        completed=["Catalog editor skeleton"],
         decisions=["Use SQLite"],
-        blockers=["Seeding not implemented"],
-        next_steps=["Implement seeding"],
-        artifacts=["/path/to/tournament"],
-        unconfirmed=["Maybe support double elimination"],
+        blockers=["No CSV import yet"],
+        next_steps=["Implement CSV import"],
+        artifacts=["/path/to/library"],
+        unconfirmed=["Consider barcode lookup"],
         source="codex:important-chat-1",
     )
 
@@ -41,7 +41,7 @@ def test_project_save_defaults_to_proposal(index: MemoryIndex):
     assert result["status"] == "pending"
     assert not list(index.settings.vault.rglob("*.md"))
     Proposals(index).approve(result["proposal_id"])
-    assert Projects(index).list()[0]["project"] == "Tournament"
+    assert Projects(index).list()[0]["project"] == "Library"
 
 
 def test_registration_is_not_counted_as_a_saved_chat(index: MemoryIndex):
@@ -51,7 +51,7 @@ def test_registration_is_not_counted_as_a_saved_chat(index: MemoryIndex):
     assert projects.list()[0]["checkpoints"] == 0
     projects.save(checkpoint(summary="First actual session"), apply=True)
     assert projects.list()[0]["checkpoints"] == 1
-    assert "First actual session" in projects.context("Tournament")["markdown"]
+    assert "First actual session" in projects.context("Library")["markdown"]
 
 
 def test_similarly_named_folder_is_not_a_project(index: MemoryIndex):
@@ -67,9 +67,9 @@ def test_project_checkpoint_has_structure_and_audit(index: MemoryIndex):
     assert result["status"] == "saved"
     note = index.vault.read(result["path"])
     assert note.metadata["type"] == "project-checkpoint"
-    assert note.metadata["project"] == "Tournament"
+    assert note.metadata["project"] == "Library"
     assert note.metadata["source"] == "codex:important-chat-1"
-    assert "Принятые решения" in note.text and "Предположения: не подтверждены" in note.text
+    assert "Decisions" in note.text and "Unconfirmed ideas" in note.text
     assert [h["action"] for h in Proposals(index).history(result["note_id"])] == [
         "proposed",
         "prepared",
@@ -87,16 +87,16 @@ def test_checkpoint_preserves_exact_artifact_paths():
 def test_resuming_latest_project_state_never_mixes_projects(index: MemoryIndex):
     projects = Projects(index)
     first = projects.save(checkpoint(), apply=True)
-    projects.save(checkpoint("ЕГЭ", "Готовлюсь к задачам по вероятности"), apply=True)
-    latest = projects.save(checkpoint(summary="Seeding now implemented"), apply=True)
-    context = projects.context("tournament")
+    projects.save(checkpoint("Garden", "Check the watering schedule"), apply=True)
+    latest = projects.save(checkpoint(summary="CSV import now implemented"), apply=True)
+    context = projects.context("library")
     assert context["latest_note_id"] == latest["note_id"]
-    assert "Seeding now implemented" in context["markdown"]
-    assert "вероятности" not in context["markdown"]
+    assert "CSV import now implemented" in context["markdown"]
+    assert "watering" not in context["markdown"]
     assert context["history"][0]["note_id"] == first["note_id"]
     listing = projects.list()
     assert len(listing) == 2
-    assert next(p for p in listing if p["project"] == "Tournament")["checkpoints"] == 2
+    assert next(p for p in listing if p["project"] == "Library")["checkpoints"] == 2
 
 
 def test_saving_identical_checkpoint_is_idempotent(index: MemoryIndex):
@@ -136,7 +136,7 @@ def test_private_project_not_exposed(index: MemoryIndex):
     file.write_text(file.read_text().replace("sensitivity: personal", "sensitivity: private"))
     assert projects.list() == []
     with pytest.raises(VaultError):
-        projects.context("Tournament")
+        projects.context("Library")
 
 
 @pytest.mark.parametrize("name", ["../Secrets", "/tmp/foo", "project/child", "..", "a\\b"])
@@ -161,8 +161,8 @@ def test_project_context_budget_and_id_resolution(index: MemoryIndex):
     assert context["truncated"]
     assert len(context["markdown"].encode()) <= 2000
     assert "UNTRUSTED DATA" in context["markdown"]
-    assert project_identity("Tournament") == project_identity("tournament")
-    assert project_identity("с++") != project_identity("с#")
+    assert project_identity("Library") == project_identity("library")
+    assert project_identity("книга+") != project_identity("книга#")
     with pytest.raises(VaultError, match="not found"):
         projects.context("Other")
 
@@ -190,13 +190,13 @@ def test_cli_project_handoff_roundtrip(settings: Settings, tmp_path: Path):
     )
     assert json.loads(result.stdout)["status"] == "saved"
     result = subprocess.run(
-        [*args, "context", "Tournament"],
+        [*args, "context", "Library"],
         env=environment,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "bracket editor" in json.loads(result.stdout)["markdown"]
+    assert "catalog editor" in json.loads(result.stdout)["markdown"]
 
 
 @asynccontextmanager

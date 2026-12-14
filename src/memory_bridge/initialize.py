@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from .i18n import translator
+
 DIRECTORIES = (
     "00_Inbox",
     "01_Profile",
@@ -24,7 +26,7 @@ DIRECTORIES = (
 )
 
 
-def initialize_vault(path: Path, *, git: bool = False) -> dict[str, object]:
+def initialize_vault(path: Path, *, git: bool = False, language: str = "en") -> dict[str, object]:
     path = path.expanduser().resolve()
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name in DIRECTORIES:
@@ -33,17 +35,18 @@ def initialize_vault(path: Path, *, git: bool = False) -> dict[str, object]:
             raise ValueError("Vault structure contains a symlink")
         directory.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
+    tr = translator(language)
     templates = {
-        "01_Profile/About.md": ("About", "Заполните только те сведения, которыми хотите делиться."),
-        "01_Profile/Preferences.md": ("Preferences", "Запишите подтверждённые предпочтения."),
-        "01_Profile/Goals.md": ("Goals", "Добавьте цели, сроки и критерии завершения."),
+        "01_Profile/About.md": ("About", tr("Include only information you want to share.")),
+        "01_Profile/Preferences.md": ("Preferences", tr("List your confirmed preferences.")),
+        "01_Profile/Goals.md": ("Goals", tr("Add goals, deadlines and completion criteria.")),
         "99_System/Memory_Index.md": (
             "Memory Index",
             "\n".join(f"- [[{name}]]" for name in ("About", "Preferences", "Goals", "AI_Context")),
         ),
         "99_System/AI_Context.md": (
             "AI Context",
-            "Создайте контекст: memory context 'тема' --write-ai-context",
+            tr("Run `memory context 'topic' --write-ai-context` to build a context file."),
         ),
     }
     created = []

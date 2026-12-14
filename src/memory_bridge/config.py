@@ -18,6 +18,7 @@ class Settings(BaseModel):
     chunk_chars: int = Field(default=1200, ge=256, le=8000)
     max_note_bytes: int = Field(default=2_000_000, ge=1024, le=20_000_000)
     embeddings: Literal["none", "sentence-transformers", "ollama"] = "none"
+    language: Literal["en", "ru"] = "en"
     personal_os: bool = False
     personal_writes: bool = False
     ollama_url: str = "http://127.0.0.1:11434"

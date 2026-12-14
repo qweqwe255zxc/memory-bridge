@@ -5,6 +5,7 @@ exclude = ["Private/**", "Secrets/**"]
 chunk_chars = 1200
 max_note_bytes = 2000000
 embeddings = "none"
+language = "en"  # Set to "ru" for Russian note headings and Personal OS views.
 
 # Enable after: uv sync --extra semantic && uv run --extra semantic memory model-download
 # embeddings = "sentence-transformers"

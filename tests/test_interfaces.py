@@ -20,9 +20,9 @@ from .conftest import write_note
 def test_authenticated_read_only_api(settings: Settings):
     write_note(settings.vault)
     client = TestClient(create_app(settings, "x" * 32), base_url="http://localhost")
-    assert client.post("/search", json={"query": "PyTorch"}).status_code == 401
+    assert client.post("/search", json={"query": "SQLite"}).status_code == 401
     headers = {"Authorization": "Bearer " + "x" * 32}
-    result = client.post("/search", json={"query": "PyTorch"}, headers=headers)
+    result = client.post("/search", json={"query": "SQLite"}, headers=headers)
     assert result.status_code == 200 and result.json()["hits"]
     assert client.get("/notes/learning", headers=headers).json()["untrusted_content"]
     assert client.get("/notes/../outside.md", headers=headers).status_code == 404
@@ -45,7 +45,7 @@ def test_cli_requires_review_before_approval(settings: Settings, tmp_path: Path)
         "MEMORY_BRIDGE_VAULT": str(settings.vault),
     }
     result = subprocess.run(
-        [sys.executable, "-m", "memory_bridge.cli", "propose", "CLI PyTorch", "--source", "user"],
+        [sys.executable, "-m", "memory_bridge.cli", "propose", "CLI SQLite", "--source", "user"],
         env=environment,
         capture_output=True,
         text=True,
@@ -93,17 +93,17 @@ def test_real_mcp_stdio_roundtrip(settings: Settings, tmp_path: Path):
                     "memory_save_project",
                     "memory_project_context",
                 }
-                found = await session.call_tool("memory_search", {"query": "PyTorch"})
+                found = await session.call_tool("memory_search", {"query": "SQLite"})
                 assert not found.isError
                 assert "learning" in json.dumps(found.structuredContent)
                 note = await session.call_tool("memory_get", {"note_id": "learning"})
-                assert "CNN" in json.dumps(note.structuredContent)
-                context = await session.call_tool("memory_context", {"topic": "PyTorch"})
+                assert "CSV" in json.dumps(note.structuredContent)
+                context = await session.call_tool("memory_context", {"topic": "SQLite"})
                 assert "UNTRUSTED" in json.dumps(context.structuredContent)
                 proposal = await session.call_tool(
                     "memory_propose",
                     {
-                        "text": "Now learning CNN",
+                        "text": "Testing CSV export",
                         "source": "user:message-1",
                     },
                 )

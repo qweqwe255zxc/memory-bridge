@@ -119,12 +119,12 @@ def test_doctor_duplicate_frontmatter_links_and_index_drift(index: MemoryIndex):
 def test_ai_context_export_is_excluded_and_backed_up(index: MemoryIndex):
     initialize_vault(index.settings.vault)
     write_note(index.settings.vault)
-    result = index.context("PyTorch")
+    result = index.context("SQLite")
     output = write_ai_context(index, result.markdown)
     assert Path(output["backup"]).exists()
     assert Path(output["path"]).read_text().startswith("---\nmemory_bridge: exclude")
     write_ai_context(index, result.markdown)
-    assert not any(h.path == "99_System/AI_Context.md" for h in index.search("PyTorch").hits)
+    assert not any(h.path == "99_System/AI_Context.md" for h in index.search("SQLite").hits)
 
 
 @pytest.mark.parametrize(

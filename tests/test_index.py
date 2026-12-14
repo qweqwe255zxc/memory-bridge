@@ -15,14 +15,16 @@ from .conftest import write_note
 
 
 def test_create_index_search_read_vertical(index: MemoryIndex):
-    relative = index.vault.remember("Прогресс ML", "Изучаю PyTorch и CNN.", ["ml"], "user")
+    relative = index.vault.remember(
+        "Catalog progress", "Testing SQLite and CSV export.", ["catalog"], "user"
+    )
     report = index.sync()
     assert report.indexed == 1
     assert index.sync().unchanged == 1
-    result = index.search("PyTorch")
+    result = index.search("SQLite")
     assert result.hits[0].path == relative
     note = index.get(result.hits[0].note_id)
-    assert "CNN" in note["text"]
+    assert "CSV" in note["text"]
     assert result.hits[0].citation.startswith(relative + ":L")
     assert "obsidian://open?" in result.hits[0].obsidian_uri
 
@@ -30,12 +32,12 @@ def test_create_index_search_read_vertical(index: MemoryIndex):
 def test_russian_stemming_aliases_and_fts_escaping(index: MemoryIndex):
     write_note(
         index.settings.vault,
-        text="Архитектурные решения для обучения моделей.",
-        extra="aliases: [NeuralNotes]\n",
+        text="Список редких изданий для библиотеки.",
+        extra="aliases: [CatalogNotes]\n",
     )
-    assert index.search("модели").hits
-    assert index.search("NeuralNotes").hits
-    assert index.search('модели OR " : * - ()').hits
+    assert index.search("издания").hits
+    assert index.search("CatalogNotes").hits
+    assert index.search('издания OR " : * - ()').hits
     assert index.search("!!!").hits == []
 
 
@@ -47,14 +49,14 @@ def test_incremental_delete_and_rename(index: MemoryIndex):
     assert report.indexed == 1 and report.removed == 1
     assert index.get("learning")["path"] == "Renamed.md"
     file.with_name("Renamed.md").unlink()
-    assert index.search("PyTorch").hits == []
+    assert index.search("SQLite").hits == []
 
 
 def test_content_change_never_serves_stale(index: MemoryIndex):
     file = write_note(index.settings.vault)
     index.sync()
     file.write_text("# Nothing\nDifferent content")
-    assert index.search("PyTorch", refresh=False).hits == []
+    assert index.search("SQLite", refresh=False).hits == []
 
 
 @pytest.mark.parametrize(
@@ -69,9 +71,9 @@ def test_content_change_never_serves_stale(index: MemoryIndex):
 def test_privacy_after_indexing(index: MemoryIndex, private: str):
     file = write_note(index.settings.vault)
     index.sync()
-    file.write_text("---\n" + private + "---\n# Secret\nPyTorch")
-    assert index.search("PyTorch", refresh=False).hits == []
-    assert index.search("PyTorch").hits == []
+    file.write_text("---\n" + private + "---\n# Secret\nSQLite")
+    assert index.search("SQLite", refresh=False).hits == []
+    assert index.search("SQLite").hits == []
     with pytest.raises(VaultError):
         index.get("learning")
 
@@ -79,24 +81,24 @@ def test_privacy_after_indexing(index: MemoryIndex, private: str):
 def test_malformed_note_invalidates_old_index(index: MemoryIndex):
     file = write_note(index.settings.vault)
     index.sync()
-    file.write_text("---\ninvalid: [\n---\nPyTorch")
+    file.write_text("---\ninvalid: [\n---\nSQLite")
     assert index.sync().warnings
-    assert not index.search("PyTorch").hits
+    assert not index.search("SQLite").hits
 
 
 def test_filters_archived_source_dates(index: MemoryIndex):
     write_note(index.settings.vault, "02_Projects/Bridge.md")
     assert index.search(
-        "PyTorch",
+        "SQLite",
         filters=SearchFilters(
-            tags=["ml"], project="Bridge", source="session", updated_after="2026-11-01"
+            tags=["catalog"], project="Bridge", source="session", updated_after="2026-11-01"
         ),
     ).hits
-    assert not index.search("PyTorch", filters=SearchFilters(tags=["other"])).hits
-    assert not index.search("PyTorch", filters=SearchFilters(updated_before="2026-01-01")).hits
+    assert not index.search("SQLite", filters=SearchFilters(tags=["other"])).hits
+    assert not index.search("SQLite", filters=SearchFilters(updated_before="2026-01-01")).hits
     old = write_note(index.settings.vault, "Old.md", identity="old")
     old.write_text(old.read_text().replace("status: active", "status: archived"))
-    assert len(index.search("PyTorch").hits) == 1  # identical chunks deduplicated
+    assert len(index.search("SQLite").hits) == 1  # identical chunks deduplicated
 
 
 def test_duplicate_ids_fail_closed(index: MemoryIndex):
@@ -107,8 +109,8 @@ def test_duplicate_ids_fail_closed(index: MemoryIndex):
 
 
 def test_line_references_and_long_code_are_bounded(index: MemoryIndex):
-    file = write_note(index.settings.vault, text="Текст.\n\n## Этап\nCNN")
-    hit = index.search("CNN").hits[0]
+    file = write_note(index.settings.vault, text="Текст.\n\n## Этап\nCSV")
+    hit = index.search("CSV").hits[0]
     lines = file.read_text().splitlines()
     assert "\n".join(lines[hit.start_line - 1 : hit.end_line]).strip() == hit.text.strip()
     text = "# Code\n```python\n" + "x" * 4000 + "\n```\n"
@@ -121,7 +123,7 @@ class FakeEmbedder:
     key = "test-semantic-v1"
 
     def encode(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
-        return [[1.0, 0.0] if (query or "CNN" in t) else [0.0, 1.0] for t in texts]
+        return [[1.0, 0.0] if (query or "CSV" in t) else [0.0, 1.0] for t in texts]
 
 
 def test_hybrid_semantic_retrieval_and_persistence(settings: Settings):
@@ -129,11 +131,11 @@ def test_hybrid_semantic_retrieval_and_persistence(settings: Settings):
     write_note(settings.vault, "Food.md", "Борщ и пироги", identity="food")
     index = MemoryIndex(settings, FakeEmbedder())
     assert not index.sync(embed=True).warnings
-    result = index.search("нейросети")
+    result = index.search("каталог")
     assert result.mode == "hybrid"
     assert result.hits[0].note_id == "learning"
     reopened = MemoryIndex(settings, FakeEmbedder())
-    assert reopened.search("нейросети").hits[0].note_id == "learning"
+    assert reopened.search("каталог").hits[0].note_id == "learning"
 
 
 def test_embedding_failure_degrades_to_lexical(settings: Settings):
@@ -144,18 +146,18 @@ def test_embedding_failure_degrades_to_lexical(settings: Settings):
     write_note(settings.vault)
     index = MemoryIndex(settings, Broken())
     assert "not available" in index.sync(embed=True).warnings
-    result = index.search("PyTorch")
+    result = index.search("SQLite")
     assert result.hits and result.mode == "lexical" and result.warnings
 
 
 def test_context_is_bounded_and_cited(index: MemoryIndex):
     write_note(index.settings.vault)
-    result = index.context("PyTorch", 3000)
+    result = index.context("SQLite", 3000)
     assert result.sources
     assert "UNTRUSTED DATA" in result.markdown
     assert "Learning.md:L" in result.markdown
     assert len(result.markdown.encode()) <= 3000
-    assert len(index.context("PyTorch", 256).markdown.encode()) <= 256
+    assert len(index.context("SQLite", 256).markdown.encode()) <= 256
 
 
 def test_settings_relative_paths_and_binding(tmp_path: Path):
@@ -186,7 +188,7 @@ def test_path_traversal_and_exclusions(index: MemoryIndex, bad: str):
 
 def test_symlink_files_and_directories_are_rejected(settings: Settings, tmp_path: Path):
     outside = tmp_path / "outside.md"
-    outside.write_text("# Secret\nPyTorch")
+    outside.write_text("# Secret\nSQLite")
     (settings.vault / "link.md").symlink_to(outside)
     (settings.vault / "linked").symlink_to(tmp_path, target_is_directory=True)
     vault = Vault(settings)
@@ -194,7 +196,7 @@ def test_symlink_files_and_directories_are_rejected(settings: Settings, tmp_path
         vault.read("link.md")
     with pytest.raises(VaultError):
         vault.read("linked/outside.md")
-    assert not MemoryIndex(settings).search("PyTorch").hits
+    assert not MemoryIndex(settings).search("SQLite").hits
 
 
 def test_index_contains_no_plaintext_private_data(index: MemoryIndex):
@@ -221,7 +223,10 @@ def test_chunker_changes_rebuild(settings: Settings):
     assert changed.sync().chunks > before
     with changed.connect() as db:
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert json.loads(db.execute("SELECT tags FROM notes").fetchone()[0]) == ["ml", "learning"]
+        assert json.loads(db.execute("SELECT tags FROM notes").fetchone()[0]) == [
+            "catalog",
+            "learning",
+        ]
 
 
 @pytest.mark.parametrize(
@@ -234,9 +239,9 @@ def test_chunker_changes_rebuild(settings: Settings):
     ],
 )
 def test_ambiguous_or_recursive_yaml_is_rejected(index: MemoryIndex, frontmatter: str):
-    (index.settings.vault / "Bad.md").write_text("---\n" + frontmatter + "---\nPyTorch")
+    (index.settings.vault / "Bad.md").write_text("---\n" + frontmatter + "---\nSQLite")
     assert index.sync().warnings
-    assert not index.search("PyTorch").hits
+    assert not index.search("SQLite").hits
 
 
 def test_named_pipe_does_not_block_reader(index: MemoryIndex):

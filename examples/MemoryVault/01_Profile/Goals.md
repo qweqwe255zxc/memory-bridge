@@ -14,4 +14,4 @@ memory_bridge: exclude
 
 # Goals
 
-Добавьте цели, сроки и критерии завершения.
+Add goals, deadlines and completion criteria.

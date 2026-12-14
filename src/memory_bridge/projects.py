@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
+from .i18n import translator
 from .index import MemoryIndex
 from .models import Note
 from .proposals import Proposals
@@ -54,24 +55,28 @@ class ProjectCheckpoint(BaseModel):
     def validate_items(cls, items: list[str], info: ValidationInfo) -> list[str]:
         if any(not item.strip() or len(item) > 2000 for item in items):
             raise ValueError("Each list item must contain 1–2000 characters")
-        # Paths may legitimately end in a space (including this project's workspace).
+        # Paths may legitimately end in a space.
         return items if info.field_name == "artifacts" else [item.strip() for item in items]
 
-    def markdown(self) -> str:
-        sections = [f"## Текущее состояние\n\n{self.summary}"]
+    def title(self, language: str) -> str:
+        return f"{self.project}: {translator(language)('session summary')}"
+
+    def markdown(self, language: str = "en") -> str:
+        tr = translator(language)
+        sections = [f"## {tr('Current state')}\n\n{self.summary}"]
         if self.goal:
-            sections.append(f"## Цель проекта\n\n{self.goal}")
+            sections.append(f"## {tr('Project goal')}\n\n{self.goal}")
         for heading, values in (
-            ("Сделано и проверено", self.completed),
-            ("Принятые решения", self.decisions),
-            ("Проблемы и открытые вопросы", self.blockers),
-            ("Следующие шаги", self.next_steps),
-            ("Файлы, репозитории и ссылки", self.artifacts),
-            ("Предположения: не подтверждены", self.unconfirmed),
+            (tr("Completed and verified"), self.completed),
+            (tr("Decisions"), self.decisions),
+            (tr("Open questions and blockers"), self.blockers),
+            (tr("Next steps"), self.next_steps),
+            (tr("Files, repositories and links"), self.artifacts),
+            (tr("Unconfirmed ideas"), self.unconfirmed),
         ):
             if values:
                 sections.append(f"## {heading}\n\n" + "\n".join(f"- {v}" for v in values))
-        sections.append(f"## Источник\n\n{self.source}")
+        sections.append(f"## {tr('Source')}\n\n{self.source}")
         return "\n\n".join(sections) + "\n"
 
 
@@ -141,10 +146,11 @@ class Projects:
         return list(grouped.values())
 
     def save(self, checkpoint: ProjectCheckpoint, *, apply: bool = False) -> dict[str, Any]:
+        language = self.index.settings.language
         if self.index.settings.personal_os:
             from .personal.store import safe_content
 
-            safe_content(checkpoint.model_dump())
+            safe_content(checkpoint.model_dump(), language)
         identity = project_identity(checkpoint.project)
         # Normalize the project name to the existing spelling when resuming by name.
         matches = [
@@ -171,10 +177,14 @@ class Projects:
                 # Existing excluded/invalid files must never be replaced or revealed.
                 existing = None
             if existing is not None:
-                expected = f"# {checkpoint.project}: итоги сессии\n\n{checkpoint.markdown()}"
+                # The payload hash predates localization. Accept only exact known renderings.
+                expected = {
+                    f"# {checkpoint.title(lang)}\n\n{checkpoint.markdown(lang)}".strip()
+                    for lang in ("en", "ru")
+                }
                 if (
                     existing.metadata.get("checkpoint_hash") != digest
-                    or existing.text.strip() != expected.strip()
+                    or existing.text.strip() not in expected
                 ):
                     raise VaultError("Checkpoint path is occupied by unrelated content")
                 return saved_result(existing, duplicate=True)
@@ -189,8 +199,8 @@ class Projects:
             }
             payload = {
                 "kind": "create",
-                "text": checkpoint.markdown(),
-                "title": f"{checkpoint.project}: итоги сессии",
+                "text": checkpoint.markdown(language),
+                "title": checkpoint.title(language),
                 "tags": ["project", "handoff"],
                 "source": checkpoint.source,
                 "confidence": 0.5,

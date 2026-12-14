@@ -1,103 +1,105 @@
-# Память проектов прямо из чатов Codex
+# Resume a project in a new Codex chat
 
-Целевой сценарий — по просьбе пользователя сохранить итоги важного чата в проект,
-а затем продолжить этот проект в другом чате. Обычные разговоры автоматически не
-записываются. Для повседневного использования пользователю не нужны CLI-команды.
+Ask Codex to save a short summary when a decision is worth keeping.
 
-В конце важного чата:
+> Save a checkpoint for Library. We chose SQLite for the catalog. Next, add CSV export.
 
-> Сохрани итоги этого чата в проект Tournament: что сделано, принятые решения,
-> где остановились и что делать дальше.
+In a new chat, give just the project name and your question.
 
-В другом чате или рабочем проекте:
+> Resume Library. What did we decide and what comes next?
 
-> Продолжим проект Tournament. Загрузи его память и скажи, на чём мы остановились.
+Check that the reply mentions SQLite and CSV export, then open the cited note.
+Ask “List my Memory Bridge projects” if you forget a name. Each project has
+its own history. If the name is ambiguous, clarify which project you mean.
 
-Для обзора:
+Ordinary conversations are never saved automatically. To preserve an earlier
+conversation, open it and ask for a project summary there. Registering a
+project name or path does not import conversations or grant access to them.
 
-> Покажи мои проекты из Memory Bridge.
+## Install from a source copy
 
-Имена проектов можно выбирать свободно. Если проект неоднозначен, ассистент
-уточнит имя. Запись нового итога добавляет сессию, а не стирает старую. В итогах
-отделяются выполненные действия и принятые решения от следующих шагов и гипотез.
+For a fresh setup, install uv, Python 3.12 and the Codex CLI. Run the following
+from the directory containing `uv.lock`.
 
-Для уже существующих важных чатов откройте каждый и попросите сохранить его
-итоги в нужный проект. Регистрация имени и расположения проекта не импортирует
-старую историю и не даёт ассистенту доступа к недоступным ему разговорам.
+```sh
+uv run --locked scripts/install_codex.py --setup
+```
 
-## Однократная установка
+Setup creates a vault and configuration if needed. If a configuration already
+exists, check which vault it selects. For a manual installation with an
+existing configuration, preview the changes before applying them.
 
-Для новой установки из исходников с uv и Codex CLI выполните
-`uv run --locked scripts/install_codex.py --setup`. В этом режиме создаются
-хранилище и конфиг, если их ещё нет. Существующий конфиг сохраняется.
-
-Для предварительного просмотра и отдельного применения к уже настроенному проекту выполните
-
-```bash
-.venv/bin/python scripts/install_codex.py
-.venv/bin/python scripts/install_codex.py --apply
+```sh
+uv run --locked python scripts/install_codex.py
+uv run --locked python scripts/install_codex.py --apply
 codex mcp get memory-bridge
 ```
 
-Первая команда показывает изменения, вторая устанавливает их. Установщик
-регистрирует stdio MCP через `codex mcp add`, сохраняет остальные MCP-настройки,
-устанавливает навык в `~/.agents/skills/memory-bridge` и добавляет ограниченный
-блок в `~/.codex/AGENTS.md`. Навык также умеет работать через привязанный CLI,
-если текущий чат ещё не получил новые MCP-инструменты. Реальная конфигурация
-в `connection.json` хранится только в пользовательском каталоге навыка.
+The installer registers the stdio process with `codex mcp add`, installs the
+skill under `~/.agents/skills/memory-bridge` and adds a marked block to the
+Codex profile's `AGENTS.md`. It preserves unrelated MCP settings. The local
+`connection.json` binds the fallback CLI to this installation. Keep that
+file out of source control. The registration applies across workspaces in
+this profile. Restart Codex if tools are missing from a new chat.
 
-MCP и инструкции задаются на уровне пользователя, поэтому доступны между
-проектами. После установки откройте новый чат; если инструменты не появились,
-перезапустите Codex. Нативное подтверждение вызова инструмента, если его
-запрашивает клиент, сохраняется. Установщик не отключает approval/sandbox.
+Client approvals and sandbox restrictions still apply. Read
+[data access](../SECURITY.md) before connecting your own vault. See the
+[Codex MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+and [skills guide](https://learn.chatgpt.com/docs/build-skills) for client setup.
 
-Пути конфигурации и stdio-подключение описаны в
-[официальной документации MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli),
-место установки навыка — в
-[документации навыков](https://learn.chatgpt.com/docs/build-skills).
+## Understand a save
 
-## Ссылки на заметки
+| Tool | Result |
+| --- | --- |
+| `memory_list_projects()` | Registered projects, current summaries and session counts |
+| `memory_save_project(checkpoint)` | An appended checkpoint or a proposal, depending on server mode |
+| `memory_project_context(project)` | The latest session for the selected project, its citation and earlier references |
 
-После `saved` используйте точный `path`. При ответе о состоянии проекта переносите
-`citation` без пересчёта. Номера строк отсчитываются от начала файла с YAML.
-В ответе `memory_get` первая строка `text` соответствует `body_start_line`.
-Диапазон охватывает тело заметки целиком, даже если контекст сокращён.
-Если инструменты личных карточек отключены, для проекта достаточно Memory Bridge.
+The installer enables `--allow-project-writes`. A successful save returns
+`saved` and the exact `path`. In default proposal mode, `pending` means the
+note still needs local review. Read-only mode omits the save tool. General
+edits always need review. The client must enforce the user's request to save.
+The server cannot inspect the conversation to verify intent.
 
-## Реализация
+A checkpoint lives at
+`02_Projects/<project-id>/Sessions/<content-hash>.md`. The bridge derives
+both identifiers. It preserves backups and a history of changes. Repeating
+the same request reuses the saved file, even after switching languages.
+If somebody edited the file, the bridge refuses to overwrite their changes.
 
-- `memory_list_projects`: список проектов, краткое состояние и число сохранённых сессий.
-- `memory_save_project(checkpoint)`: сохранить итоги важного чата в названный проект.
-- `memory_project_context(project)`: получить последний итог точно выбранного проекта.
+A registration has type `project-registration`. Only a `project-checkpoint`
+counts as a saved session. Resume selects one project without including other
+projects or unrelated notes. It needs no embedding model or personal cards.
 
-Без `mcp --allow-project-writes` сохранение только создаёт proposal. Установщик
-включает этот флаг для добавления проектных итогов по явному запросу в чате.
-Это узкая возможность записи новых файлов; общие изменения памяти сохраняют
-прежний порядок proposal/approve. В `mcp --read-only` инструмента сохранения нет.
-Сам сервер не может доказать наличие фразы пользователя: соблюдение явного
-запроса обеспечивают инструкции навыка и разрешения MCP-клиента.
+Use the returned `citation` verbatim. Line numbers start at the beginning
+of the file, including YAML. In `memory_get`, the first line of `text`
+corresponds to `body_start_line`. The citation covers the whole body even
+when the context excerpt is truncated.
 
-Каждый итог — обычный Markdown-файл в
-`02_Projects/<project-id>/Sessions/<content-hash>.md`. Имена папок и файлов
-генерирует backend. Метаданные содержат project/project_id, source, даты и hash.
-Повтор идентичного запроса идемпотентен, файлы не перезаписываются. Сохраняются
-backup и журнал. Изменённый вручную файл с тем же hash-путём не заменяется.
+## Diagnose a handoff locally
 
-Регистрационные записи имеют type `project-registration`: это проверенные
-названия и местоположения, не сохранённые чаты. Сессии имеют type
-`project-checkpoint`. При продолжении выбирается последняя сессия конкретного
-проекта, прежние остаются ссылками на историю. Данные другого проекта, общие
-заметки и приветственная заметка в этот контекст не добавляются. Семантическая
-модель для такого продолжения не требуется.
-
-Технические эквиваленты для диагностики:
-
-```bash
-.venv/bin/memory project list
-.venv/bin/memory project context "Tournament"
-.venv/bin/memory project save --file /absolute/checkpoint.json --apply
+```sh
+uv run --locked memory project list
+uv run --locked memory project context Library
 ```
 
-Схема JSON — `ProjectCheckpoint` в `src/memory_bridge/projects.py`: project,
-summary, source, goal, completed, decisions, blockers, next_steps, artifacts,
-unconfirmed. Не передавайте секреты и данные других проектов.
+To test writes in a disposable vault, save this example as `checkpoint.json`.
+
+```json
+{
+  "project": "Library",
+  "summary": "Selected catalog storage",
+  "source": "local:example",
+  "decisions": ["Use SQLite"],
+  "next_steps": ["Add CSV export"]
+}
+```
+
+```sh
+uv run --locked memory project save --file checkpoint.json --apply
+```
+
+See [ProjectCheckpoint](../src/memory_bridge/projects.py) for the full schema.
+Use `goal`, `completed`, `blockers`, `artifacts` and `unconfirmed` to separate
+facts, plans and open questions. Keep credentials and other projects' data
+out of the payload.

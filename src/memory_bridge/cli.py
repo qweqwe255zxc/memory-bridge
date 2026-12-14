@@ -32,6 +32,7 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="Create vault structure without overwriting files")
     init.add_argument("path", nargs="?", type=Path, default=Path("MemoryVault"))
+    init.add_argument("--language", choices=("en", "ru"), default="en")
     init.add_argument("--git", action="store_true")
     index = commands.add_parser("index", help="Incrementally synchronize Markdown and FTS")
     index.add_argument("--embed", action="store_true")
@@ -59,7 +60,7 @@ def parser() -> argparse.ArgumentParser:
     propose.add_argument("--source", required=True)
     update = commands.add_parser("update", help="Stage changes; does not modify notes")
     update.add_argument("note_id")
-    update.add_argument("--changes", required=True, help='JSON, e.g. {"append":"Learned CNN"}')
+    update.add_argument("--changes", required=True, help='JSON, e.g. {"append":"Added CSV export"}')
     update.add_argument("--source", required=True)
     proposals = commands.add_parser("proposals")
     proposals.add_argument("--status", default="pending")
@@ -120,11 +121,12 @@ def parser() -> argparse.ArgumentParser:
 
 def run(args: argparse.Namespace) -> int:
     if args.command == "init":
-        result = initialize_vault(args.path, git=args.git)
+        result = initialize_vault(args.path, git=args.git, language=args.language)
         config = args.config or Path("memory-bridge.toml")
         try:
             with config.open("x", encoding="utf-8") as stream:
                 stream.write(f"vault = {json.dumps(result['vault'], ensure_ascii=False)}\n")
+                stream.write(f'language = "{args.language}"\n')
                 stream.write('embeddings = "none"\n')
             result["config_created"] = str(config.resolve())
         except FileExistsError:
@@ -169,7 +171,11 @@ def run(args: argparse.Namespace) -> int:
         if args.action == "forma":
             from .personal.forma import analyze
 
-            emit(analyze(json.loads(Path(params["file"]).expanduser().read_text())))
+            emit(
+                analyze(
+                    json.loads(Path(params["file"]).expanduser().read_text()), settings.language
+                )
+            )
         elif args.action == "record":
             if not args.apply:
                 raise ValueError("Explicit --apply required")

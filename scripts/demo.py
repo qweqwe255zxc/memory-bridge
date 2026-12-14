@@ -24,15 +24,15 @@ async def call(config, tool, arguments, mode):
 
 
 async def demo(root: Path):
-    vault = root / "Заметки Demo "
+    vault = root / "Demo Notes"
     vault.mkdir()
     config = root / "bridge.toml"
-    config.write_text('vault = "Заметки Demo "\ndata_dir = "data"\n', encoding="utf-8")
+    config.write_text('vault = "Demo Notes"\ndata_dir = "data"\n', encoding="utf-8")
     checkpoint = {
         "project": "Demo",
-        "summary": "Выбрали хранилище",
-        "decisions": ["Используем SQLite"],
-        "next_steps": ["Добавить экспорт CSV"],
+        "summary": "Selected the storage engine",
+        "decisions": ["Use SQLite"],
+        "next_steps": ["Add CSV export"],
         "source": "local:demo",
     }
     print("1   memory_save_project   /   Demo", flush=True)
