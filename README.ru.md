@@ -35,7 +35,7 @@ ChatGPT/Claude отложен до получения реальных обра�
 
 ## Установка одной командой на macOS
 
-Скачайте и распакуйте [исходники v0.2.0](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.2.0/Memory-Bridge-source.zip)
+Скачайте и распакуйте [исходники v0.2.1](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.2.1/Memory-Bridge-source.zip)
 или выполните команды ниже.
 
 ```sh

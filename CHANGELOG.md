@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.1 · 2026-12-28
+
+- Skip archived and outdated sessions when resuming a project. Warn when an
+  unreadable project file may hide a newer session.
+- Preserve Markdown separators in multiline summaries. An invalid YAML date
+  now affects only the note containing it.
+- Keep citations from distinct files with identical passages. Fit large
+  sources into topic context by dropping metadata or quoting a shorter excerpt.
+- Fill missing vectors during search when a local model is configured.
+  `memory doctor` reports how many indexed chunks still need vectors.
+- Resolve Obsidian links to attachments by name or path without indexing
+  attachment contents.
+
 ## 0.2.0 · 2026-12-14
 
 - Generate templates, project summaries and Personal OS views in English by
