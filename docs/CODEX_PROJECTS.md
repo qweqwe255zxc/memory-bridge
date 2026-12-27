@@ -71,6 +71,11 @@ A registration has type `project-registration`. Only a `project-checkpoint`
 counts as a saved session. Resume selects one project without including other
 projects or unrelated notes. It needs no embedding model or personal cards.
 
+Project lists and resume skip archived and outdated entries. If a file in
+the selected project folder could not be read, check `warnings` before using
+the returned session. It may be older than the unreadable file. Run
+`memory doctor` locally for file names and details.
+
 Use the returned `citation` verbatim. Line numbers start at the beginning
 of the file, including YAML. In `memory_get`, the first line of `text`
 corresponds to `body_start_line`. The citation covers the whole body even

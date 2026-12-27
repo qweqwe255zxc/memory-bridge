@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
 import sqlite3
 import threading
+from bisect import bisect_right
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -17,7 +18,7 @@ from filelock import FileLock
 
 from .config import Settings
 from .embeddings import Embedder, EmbeddingError, make_embedder
-from .models import ContextResult, Hit, SearchFilters, SearchResult, SyncReport
+from .models import ContextResult, Hit, SearchFilters, SearchResult, SyncReport, is_archived
 from .vault import Vault, VaultError
 
 _local = threading.local()
@@ -33,6 +34,51 @@ def lexical(text: str) -> str:
     return " ".join(
         _local.stemmers["ru" if re.search("[а-я]", word) else "en"].stemWord(word) for word in words
     )
+
+
+def _source_block(hit: Hit, *, truncated: bool = False) -> str:
+    payload = {
+        "citation": hit.citation,
+        "note_id": hit.note_id,
+        "metadata": hit.metadata,
+        "text": hit.text,
+    }
+    if truncated:
+        payload["truncated"] = True
+    return "SOURCE " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+
+
+def _excerpt(hit: Hit, topic: str, budget: int) -> tuple[Hit, str] | None:
+    """Fit the highest-ranked passage, counting escaped JSON and physical lines."""
+    terms = set(lexical(topic).split())
+    anchor = next(
+        (m.start() for m in re.finditer(r"[^\W_]+", hit.text) if lexical(m.group()) in terms),
+        0,
+    )
+    line_ends = list(accumulate(map(len, hit.text.splitlines(keepends=True))))
+    best = None
+    low, high = 1, len(hit.text)
+    while low <= high:
+        size = (low + high) // 2
+        offset = min(max(0, anchor - size // 3), len(hit.text) - size)
+        text = hit.text[offset : offset + size]
+        start = hit.start_line + bisect_right(line_ends, offset)
+        end = hit.start_line + bisect_right(line_ends, offset + size - 1)
+        excerpt = hit.model_copy(
+            update={
+                "text": text,
+                "start_line": start,
+                "end_line": end,
+                "citation": f"{hit.path}:L{start}-L{end}",
+            }
+        )
+        block = _source_block(excerpt, truncated=True)
+        if len(block.encode()) <= budget:
+            best = (excerpt, block)
+            low = size + 1
+        else:
+            high = size - 1
+    return best if best and best[0].text.strip() else None
 
 
 SCHEMA = """
@@ -131,6 +177,7 @@ class MemoryIndex:
                         ):
                             report.excluded += 1
                         else:
+                            report.skipped_paths.add(path)
                             report.warnings.append(f"{path}: {exc}")
                         continue
                     visible.add(path)
@@ -209,10 +256,7 @@ class MemoryIndex:
     def _matches(row: sqlite3.Row, filters: SearchFilters) -> bool:
         meta = json.loads(row["metadata"])
         tags = json.loads(row["tags"])
-        if not filters.include_archived and str(meta.get("status")).lower() in (
-            "archived",
-            "outdated",
-        ):
+        if not filters.include_archived and is_archived(meta):
             return False
         if not set(filters.tags).issubset(tags):
             return False
@@ -242,10 +286,11 @@ class MemoryIndex:
             raise ValueError("query must contain 1–2000 characters; limit must be 1–50")
         result = SearchResult(query=query, mode="lexical")
         if refresh:
-            report = self.sync()
+            report = self.sync(embed=self.embedder is not None)
             # Client tools must not leak excluded paths through diagnostic warnings.
-            if report.warnings:
-                result.warnings.append(f"{len(report.warnings)} notes skipped; run memory doctor")
+            if report.skipped_paths:
+                count = len(report.skipped_paths)
+                result.warnings.append(f"{count} notes skipped. Run memory doctor.")
         filters = filters or SearchFilters()
         tokens = list(dict.fromkeys(lexical(query).split()))[:64]
         ranks: dict[int, float] = {}
@@ -311,7 +356,7 @@ class MemoryIndex:
             )
 
         fresh: dict[str, bool] = {}
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         for identity, score in sorted(ranks.items(), key=ranking, reverse=True):
             row = rows[identity]
             path = row["path"]
@@ -322,10 +367,10 @@ class MemoryIndex:
                     fresh[path] = False
             if not fresh[path]:
                 continue
-            digest = hashlib.sha256(row["text"].encode()).hexdigest()
-            if digest in seen:
+            passage = (path, row["text"])
+            if passage in seen:
                 continue
-            seen.add(digest)
+            seen.add(passage)
             result.hits.append(
                 Hit(
                     note_id=row["note_id"],
@@ -389,21 +434,24 @@ class MemoryIndex:
         output = header
         sources = []
         for hit in result.hits:
-            block = (
-                "SOURCE "
-                + json.dumps(
-                    {
-                        "citation": hit.citation,
-                        "note_id": hit.note_id,
-                        "metadata": hit.metadata,
-                        "text": hit.text,
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n\n"
-            )
-            if len((output + block).encode()) > budget:
-                continue
+            remaining = budget - len(output.encode())
+            block = _source_block(hit)
+            if len(block.encode()) > remaining:
+                # A summary in frontmatter can repeat the entire passage.
+                compact = hit.model_copy(update={"metadata": {}})
+                block = _source_block(compact)
+                if len(block.encode()) <= remaining:
+                    hit = compact
+                elif not sources:
+                    fitted = _excerpt(compact, topic, remaining)
+                    if not fitted:
+                        continue
+                    hit, block = fitted
+                else:
+                    continue
+                warning = "Source metadata or text shortened to fit. Use memory_get for details."
+                if warning not in result.warnings:
+                    result.warnings.append(warning)
             output += block
             sources.append(hit)
         if not sources:

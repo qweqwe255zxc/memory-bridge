@@ -17,7 +17,7 @@ from mcp.client.stdio import stdio_client
 from memory_bridge.config import Settings
 from memory_bridge.index import MemoryIndex
 from memory_bridge.projects import ProjectCheckpoint, Projects, project_identity
-from memory_bridge.proposals import Proposals
+from memory_bridge.proposals import Changes, Proposals
 from memory_bridge.vault import VaultError
 
 
@@ -340,3 +340,51 @@ def test_note_without_frontmatter_starts_on_first_line(index):
     result = index.get("Note.md")
     assert result["body_start_line"] == 1
     assert result["citation"] == "Note.md:L1-L2"
+
+
+@pytest.mark.parametrize("status", ["archived", "outdated"])
+def test_retired_checkpoint_never_becomes_current(index: MemoryIndex, status: str):
+    projects = Projects(index)
+    old = projects.save(checkpoint(summary="Obsolete"), apply=True)
+    current = projects.save(checkpoint(summary="Current"), apply=True)
+    state = Proposals(index)
+    proposal = state.update(old["note_id"], Changes(status=status), "test")
+    state.approve(proposal["id"])
+    context = projects.context("Library")
+    assert context["latest_note_id"] == current["note_id"]
+    assert projects.list()[0]["summary"] == "Current"
+    assert index.get(old["note_id"])["metadata"]["status"] == status
+
+    state.approve(state.update(current["note_id"], Changes(status=status), "test")["id"])
+    with pytest.raises(VaultError):
+        projects.context("Library")
+
+
+def test_multiline_checkpoint_separator_roundtrip(index: MemoryIndex):
+    projects = Projects(index)
+    item = checkpoint(summary="Готово\n\n---\n\nЧто дальше")
+    saved = projects.save(item, apply=True)
+    assert projects.save(item, apply=True)["duplicate"]
+    assert not index.sync().warnings
+    assert projects.list()[0]["summary"] == item.summary
+    assert item.summary in index.get(saved["note_id"])["text"]
+
+
+@pytest.mark.parametrize("damage", ["---\ntags: 123\n---\nSensitive detail", "", "Lost header"])
+def test_corrupt_session_warns_only_affected_project(index: MemoryIndex, damage: str):
+    projects = Projects(index)
+    earlier = projects.save(checkpoint(), apply=True)
+    latest = projects.save(checkpoint(summary="Newer"), apply=True)
+    projects.save(checkpoint("Garden"), apply=True)
+    path = index.settings.vault / latest["path"]
+    original = path.read_text()
+    path.write_text(damage)
+    result = projects.context("Library")
+    assert result["latest_note_id"] == earlier["note_id"]
+    assert result["warnings"] and "doctor" in result["markdown"]
+    assert path.name not in str(result) and "Sensitive detail" not in str(result)
+    assert not projects.context("Garden")["warnings"]
+    assert next(p for p in projects.list() if p["project"] == "Library")["warnings"]
+    path.write_text(original)
+    assert not projects.context("Library")["warnings"]
+    assert projects.context("Library")["latest_note_id"] == latest["note_id"]

@@ -47,7 +47,20 @@ Restore into a new directory, inspect it and rebuild its index. Run
    reciprocal rank fusion (k = 60). Recent updates can add up to 2% to the
    score. Archived and outdated entries are hidden by default.
 6. Recheck access and the file hash before returning a hit. Discard stale
-   or newly private content even when index refresh was deferred.
+   or newly private content even when index refresh was deferred. Deduplicate
+   identical passages within each file so distinct sources retain their citations.
+
+With a configured provider, a search refresh fills missing passage vectors for
+the current model before ranking. This includes changes already picked up by
+lexical indexing. Run `memory index --embed` to do that work ahead of time.
+`memory doctor` reports `missing_vectors` for the indexed chunks, or null when
+embeddings are disabled. Direct note and project reads do not invoke the model.
+
+Topic context first omits metadata if a source exceeds the remaining budget.
+If the leading passage still exceeds the limit, the response can include a
+shorter excerpt with a recalculated citation and `truncated: true` in the
+source block. The excerpt starts near a matching term or at the beginning
+for a semantic match without shared words.
 
 Vectors are stored as JSON in SQLite. An exact scan is portable and easy to
 rebuild for a personal vault. Large collections may need an approximate index

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from memory_bridge.config import Settings, load_settings
+from memory_bridge.diagnostics import doctor
 from memory_bridge.embeddings import EmbeddingError
 from memory_bridge.index import MemoryIndex
 from memory_bridge.models import SearchFilters
@@ -98,7 +99,7 @@ def test_filters_archived_source_dates(index: MemoryIndex):
     assert not index.search("SQLite", filters=SearchFilters(updated_before="2026-01-01")).hits
     old = write_note(index.settings.vault, "Old.md", identity="old")
     old.write_text(old.read_text().replace("status: active", "status: archived"))
-    assert len(index.search("SQLite").hits) == 1  # identical chunks deduplicated
+    assert len(index.search("SQLite").hits) == 1  # archived note excluded
 
 
 def test_duplicate_ids_fail_closed(index: MemoryIndex):
@@ -250,3 +251,80 @@ def test_named_pipe_does_not_block_reader(index: MemoryIndex):
     os.mkfifo(index.settings.vault / "pipe.md")
     with pytest.raises(VaultError, match="regular"):
         index.vault.read("pipe.md")
+
+
+def test_invalid_calendar_date_skips_only_bad_note(index: MemoryIndex):
+    bad = write_note(index.settings.vault, "Bad.md", "Obsolete", identity="bad")
+    write_note(index.settings.vault)
+    index.sync()
+    bad.write_text("---\nupdated: 2026-02-30\n---\nObsolete")
+    result = index.search("SQLite")
+    assert result.hits[0].note_id == "learning"
+    assert result.warnings and "Bad.md" not in str(result.warnings)
+    assert not index.search("Obsolete").hits
+    assert any("Bad.md" in error for error in doctor(index)["errors"])
+
+
+def test_same_passage_preserves_different_sources(index: MemoryIndex):
+    for name in ("One", "Two"):
+        (index.settings.vault / f"{name}.md").write_text(
+            f"# {name}\n" + "## Decision\nUse SQLite\n" * 2
+        )
+    hits = index.search("SQLite").hits
+    assert sorted(hit.path for hit in hits) == ["One.md", "Two.md"]
+    assert len({hit.citation for hit in hits}) == 2
+
+
+def test_search_fills_only_missing_vectors(settings: Settings):
+    class CountingEmbedder(FakeEmbedder):
+        passages = []
+
+        def encode(self, texts, *, query=False):
+            if not query:
+                self.passages.extend(texts)
+            return super().encode(texts, query=query)
+
+    model = CountingEmbedder()
+    index = MemoryIndex(settings, model)
+    write_note(settings.vault, "Food.md", "Soup", identity="food")
+    index.sync(embed=True)
+    model.passages.clear()
+    note = write_note(settings.vault)
+    index.sync()  # A non-search read already refreshed the lexical index.
+    assert doctor(index)["missing_vectors"] == 1
+    result = index.search("каталог")
+    assert result.mode == "hybrid" and not result.warnings
+    assert result.hits[0].note_id == "learning"
+    assert doctor(index)["missing_vectors"] == 0
+    index.search("каталог")
+    assert len(model.passages) == 1 and "CSV" in model.passages[0]
+    note.write_text("# Changed\nCSV export")
+    assert not index.search("каталог").warnings
+    assert len(model.passages) == 2 and "Changed" in model.passages[1]
+
+
+def test_context_keeps_hit_with_large_metadata(index: MemoryIndex):
+    write_note(index.settings.vault, text="SQLite", extra="summary: " + "я" * 2000 + "\n")
+    result = index.context("SQLite")
+    assert len(result.markdown.encode()) <= 3000
+    assert len(result.sources) == 1
+    source = json.loads(result.markdown.split("SOURCE ", 1)[1])
+    assert "SQLite" in source["text"] and "summary" not in source["metadata"]
+    assert source["citation"] == result.sources[0].citation
+    assert result.warnings
+
+
+def test_context_clips_escaped_text_around_match(index: MemoryIndex):
+    file = write_note(index.settings.vault, text=('ф"\\\n' * 200) + "SQLite в конце")
+    result = index.context("SQLite", 512)
+    assert len(result.markdown.encode()) <= 512
+    assert result.warnings and result.sources
+    source = json.loads(result.markdown.split("SOURCE ", 1)[1])
+    hit = result.sources[0]
+    assert source["truncated"] and source["text"] == hit.text
+    assert "SQLite" in hit.text
+    lines = file.read_text().splitlines(keepends=True)
+    assert hit.text in "".join(lines[hit.start_line - 1 : hit.end_line])
+    assert hit.text not in "".join(lines[hit.start_line : hit.end_line])
+    assert hit.end_line == len(lines)
+    assert source["citation"] == f"Learning.md:L{hit.start_line}-L{hit.end_line}"

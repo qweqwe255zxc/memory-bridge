@@ -44,3 +44,9 @@ def test_real_offline_multilingual_semantic_search(tmp_path: Path, monkeypatch, 
     result = index.search(query)
     assert result.mode == "hybrid" and not result.warnings
     assert result.hits[0].note_id == "study"
+    with (root / "Study.md").open("a") as stream:
+        stream.write("\nОбновление материала.\n")
+    refreshed = index.search(query)
+    assert refreshed.mode == "hybrid" and not refreshed.warnings
+    assert refreshed.hits[0].note_id == "study"
+    assert "Обновление" in refreshed.hits[0].text

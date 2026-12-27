@@ -116,6 +116,63 @@ def test_doctor_duplicate_frontmatter_links_and_index_drift(index: MemoryIndex):
     assert any("differs" in e for e in report["warnings"])
 
 
+@pytest.mark.parametrize("extension", ["pdf", "docx", "xlsx", "png", "txt", "zip", "json"])
+def test_doctor_resolves_attachments_without_indexing(index: MemoryIndex, extension: str):
+    root = index.settings.vault
+    folder = root / "Проект" / "Файлы"
+    folder.mkdir(parents=True)
+    name = f"Задание 1.{extension}"
+    attachment = folder / name
+    attachment.write_bytes(b"\xff\xfe\x00")
+    write_note(
+        root,
+        "Проект/Описание.md",
+        f"[[Проект/Файлы/{name}|Оригинал]] ![[Файлы/{name}#page=2|300]] [[{name}]]",
+    )
+    assert index.sync().indexed == 1
+    report = doctor(index)
+    assert report["ok"] and report["notes"] == 1
+    assert not any("wikilink" in w for w in report["warnings"])
+    assert index.vault.paths() == ["Проект/Описание.md"]
+    assert not index.vault.permitted(attachment.relative_to(root).as_posix())
+
+
+def test_doctor_checks_relative_attachment_paths_and_detects_removal(index: MemoryIndex):
+    root = index.settings.vault
+    (root / "Files").mkdir()
+    attachment = root / "Files" / "diagram.png"
+    attachment.touch()
+    write_note(root, "Notes/Test.md", "![[../Files/diagram.png]] [[Wrong/diagram.png]]")
+    before = [w for w in doctor(index)["warnings"] if "wikilink" in w]
+    assert len(before) == 1 and "[[Wrong/diagram.png]]" in before[0]
+    attachment.unlink()
+    after = [w for w in doctor(index)["warnings"] if "wikilink" in w]
+    assert len(after) == 2 and any("[[../Files/diagram.png]]" in w for w in after)
+
+
+def test_doctor_ignores_hidden_excluded_and_symlinked_attachments(index: MemoryIndex):
+    root = index.settings.vault
+    for folder in ("Private", ".hidden"):
+        (root / folder).mkdir()
+        (root / folder / "data.pdf").touch()
+    outside = root.parent / "outside.pdf"
+    outside.touch()
+    (root / "shortcut.pdf").symlink_to(outside)
+    (root / "folder.pdf").mkdir()
+    targets = [
+        "Private/data.pdf",
+        ".hidden/data.pdf",
+        "shortcut.pdf",
+        "folder.pdf",
+        "data.pdf",
+        "../outside.pdf",
+    ]
+    write_note(root, text=" ".join(f"[[{name}]]" for name in targets))
+    warnings = doctor(index)["warnings"]
+    for name in targets:
+        assert any(f"[[{name}]]" in w for w in warnings)
+
+
 def test_ai_context_export_is_excluded_and_backed_up(index: MemoryIndex):
     initialize_vault(index.settings.vault)
     write_note(index.settings.vault)

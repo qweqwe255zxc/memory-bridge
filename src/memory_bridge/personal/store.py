@@ -329,7 +329,11 @@ class Store:
         self.lock = Proposals(index).lock
 
     def rows(self):
-        self.index.sync()
+        rows, _ = self._rows_with_report()
+        return rows
+
+    def _rows_with_report(self):
+        report = self.index.sync()
         with self.index.connect() as db:
             rows = db.execute(
                 "SELECT metadata,path,digest FROM notes WHERE "
@@ -351,7 +355,7 @@ class Store:
                 and m.get("status")
             ):
                 result.append({**m, "path": r["path"], "digest": r["digest"]})
-        return result
+        return result, report
 
     def record(self, kind, key, fields, source, expected=None, *, batch=False):
         language = self.language

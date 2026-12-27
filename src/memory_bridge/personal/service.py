@@ -7,6 +7,7 @@ from pathlib import Path
 from statistics import median
 
 from ..i18n import translator
+from ..models import is_archived
 from .store import ARCHIVES, INDEPENDENT, MSK, Store, check_day
 
 
@@ -250,7 +251,8 @@ class Personal(Store):
             raise ValueError("limit 1–100")
         today = on or datetime.now(MSK).date().isoformat()
         day = check_day(today, language)
-        rows = sorted(self.rows(), key=lambda x: (localday(x), str(x.get("updated"))), reverse=True)
+        rows, sync_report = self._rows_with_report()
+        rows.sort(key=lambda x: (localday(x), str(x.get("updated"))), reverse=True)
         cards = [r for r in rows if r.get("personal") == "project"]
 
         def pick(kind):
@@ -298,7 +300,11 @@ class Personal(Store):
                     and active(r)
                     and r["status"] != "done"
                 ][:5]
-                last = next((r for r in linked if r["type"] == "project-checkpoint"), None)
+                result["warnings"] = sync_report.project_warnings(card["project_id"])
+                last = next(
+                    (r for r in linked if r["type"] == "project-checkpoint" and not is_archived(r)),
+                    None,
+                )
                 if last:
                     result["checkpoint"] = brief(last, "updated project_summary")
                     result["checkpoint"]["project_summary"] = last["project_summary"][:850]

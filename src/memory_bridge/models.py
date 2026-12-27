@@ -7,6 +7,10 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+def is_archived(metadata: dict[str, Any]) -> bool:
+    return str(metadata.get("status", "")).casefold() in ("archived", "outdated")
+
+
 @dataclass(frozen=True)
 class Chunk:
     heading: str
@@ -78,6 +82,15 @@ class SyncReport(BaseModel):
     excluded: int = 0
     chunks: int = 0
     warnings: list[str] = Field(default_factory=list)
+    skipped_paths: set[str] = Field(default_factory=set, exclude=True)
+
+    def project_warnings(self, project_id: str) -> list[str]:
+        if any(path.startswith(f"02_Projects/{project_id}/") for path in self.skipped_paths):
+            return [
+                "Some project notes were skipped. The latest session may be missing. "
+                "Run memory doctor."
+            ]
+        return []
 
 
 class ContextResult(BaseModel):

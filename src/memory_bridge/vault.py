@@ -87,15 +87,17 @@ class Vault:
         self.settings = settings
         self.root = settings.vault
 
-    def permitted(self, relative: str) -> bool:
+    def _visible(self, relative: str) -> bool:
         path = PurePosixPath(relative)
         return (
             not path.is_absolute()
             and bool(path.parts)
             and not any(part in ("..", ".") or part.startswith(".") for part in path.parts)
-            and path.suffix.lower() == ".md"
             and not any(fnmatch.fnmatchcase(relative, pattern) for pattern in self.settings.exclude)
         )
+
+    def permitted(self, relative: str) -> bool:
+        return PurePosixPath(relative).suffix.lower() == ".md" and self._visible(relative)
 
     def ensure_parent(self, relative: str) -> None:
         """Create note directories without following symlinks or leaving the vault."""
@@ -118,7 +120,7 @@ class Vault:
         finally:
             os.close(directory)
 
-    def paths(self) -> list[str]:
+    def paths(self, *, include_attachments: bool = False) -> list[str]:
         paths: list[str] = []
         if not self.root.is_dir():
             raise VaultError("Vault is unavailable; index has not been changed")
@@ -133,9 +135,18 @@ class Vault:
                 if not d.startswith(".") and not (Path(base) / d).is_symlink()
             )
             for name in sorted(files):
-                relative = (Path(base) / name).relative_to(self.root).as_posix()
+                file = Path(base) / name
+                relative = file.relative_to(self.root).as_posix()
                 if self.permitted(relative):
                     paths.append(relative)
+                elif include_attachments and self._visible(relative):
+                    try:
+                        if stat.S_ISREG(file.lstat().st_mode):
+                            paths.append(relative)
+                    except FileNotFoundError:
+                        continue  # Removed during the scan.
+                    except OSError as exc:
+                        fail(exc)
         return paths
 
     def _read(self, relative: str) -> bytes:
@@ -175,7 +186,8 @@ class Vault:
         offset = 0
         lines = text.splitlines(keepends=True)
         if lines and lines[0].strip() == "---":
-            end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+            # Indented separators can be part of a YAML multiline value.
+            end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
             if end is None:
                 raise VaultError("Unterminated YAML frontmatter")
             try:
@@ -185,7 +197,10 @@ class Vault:
                 if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(header)):
                     raise VaultError("YAML aliases are not supported")
                 metadata = yaml.load(header, Loader=FrontmatterLoader) or {}
-            except (yaml.YAMLError, RecursionError) as exc:
+            except VaultError:
+                raise
+            except (yaml.YAMLError, RecursionError, ValueError, OverflowError) as exc:
+                # YAML timestamp construction can raise a calendar error directly.
                 raise VaultError("Invalid YAML frontmatter") from exc
             if not isinstance(metadata, dict):
                 raise VaultError("Frontmatter must be a mapping")
@@ -200,6 +215,16 @@ class Vault:
             raise VaultError("sensitivity must be a string")
         if str(metadata.get("sensitivity", "")).lower() in ("private", "secret", "restricted"):
             raise VaultError("Note is excluded by sensitivity")
+        # A truncated session can still parse as ordinary Markdown, even as an empty file.
+        if re.fullmatch(r"02_Projects/[^/]+/Sessions/[0-9a-f]{64}\.md", relative):
+            if (
+                not body.strip()
+                or metadata.get("type") not in ("project-checkpoint", "project-registration")
+                or not metadata.get("project")
+                or not metadata.get("project_id")
+                or not isinstance(metadata.get("project_summary"), str)
+            ):
+                raise VaultError("Incomplete project session")
         identity = metadata.get("id", str(uuid.uuid5(uuid.NAMESPACE_URL, relative)))
         if not isinstance(identity, str) or not identity.strip() or len(identity) > 200:
             raise VaultError("id must be a non-empty string of at most 200 characters")

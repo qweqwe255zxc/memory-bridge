@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import posixpath
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -14,10 +15,17 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
     errors: list[str] = []
     warnings: list[str] = []
     notes = []
+    attachments = set()
+    names = set()
     excluded = 0
     try:
-        paths = index.vault.paths()
+        paths = index.vault.paths(include_attachments=True)
         for path in paths:
+            file = PurePosixPath(path)
+            if file.suffix.lower() != ".md":
+                attachments.add(path.casefold())
+                names.add(file.name.casefold())
+                continue
             try:
                 notes.append(index.vault.read(path))
             except VaultError as exc:
@@ -32,7 +40,6 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
     except VaultError as exc:
         errors.append(str(exc))
     identities: dict[str, list[str]] = defaultdict(list)
-    names = set()
     for note in notes:
         identities[note.note_id].append(note.path)
         names.update(
@@ -49,12 +56,16 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
             errors.append(f"Duplicate id {identity}: {', '.join(paths)}")
     for note in notes:
         for link in note.links:
-            target = link.split("#", 1)[0]
+            target = link.split("#", 1)[0].strip().casefold()
             if not target:
                 continue
             local = (PurePosixPath(note.path).parent / target).as_posix().casefold()
-            if target.casefold() not in names and local not in names:
-                warnings.append(f"Unresolved wikilink in {note.path}: [[{link}]]")
+            if target in names or local in names:
+                continue
+            # Resolve relative links only against the vault inventory, never the filesystem.
+            if target in attachments or posixpath.normpath(local) in attachments:
+                continue
+            warnings.append(f"Unresolved wikilink in {note.path}: [[{link}]]")
     with index.connect() as db:
         integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
         if integrity != "ok":
@@ -69,6 +80,17 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
         if chunks != db.execute("SELECT count(*) FROM search").fetchone()[0]:
             errors.append("FTS and chunk counts differ; rebuild index")
         vectors = db.execute("SELECT count(*) FROM vectors").fetchone()[0]
+        missing_vectors = None
+        if index.embedder is not None:
+            covered = db.execute(
+                "SELECT count(*) FROM vectors WHERE model=?", (index.embedder.key,)
+            ).fetchone()[0]
+            missing_vectors = chunks - covered
+            if missing_vectors:
+                warnings.append(
+                    f"{missing_vectors} chunks lack vectors for the configured model. "
+                    "Run memory index --embed or search to fill them."
+                )
     state = Proposals(index)
     with state.connect() as db:
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -95,6 +117,7 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
         "excluded": excluded,
         "chunks": chunks,
         "vectors": vectors,
+        "missing_vectors": missing_vectors,
         "backups": len(backups),
         "latest_backup": str(backups[-1]) if backups else None,
         "errors": errors,

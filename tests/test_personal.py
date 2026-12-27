@@ -261,3 +261,20 @@ def test_mcp_personal(settings, tmp_path):
 
     anyio.run(run, True)
     anyio.run(run, False)
+
+
+def test_personal_context_skips_retired_and_warns_on_unreadable_session(os_app):
+    put(os_app, "project", "app", project="App", status="Active")
+    projects = Projects(os_app.index)
+    session = ProjectCheckpoint(project="App", summary="Current", source="test")
+    current = projects.save(session, apply=True)
+    latest = projects.save(session.model_copy(update={"summary": "Old"}), apply=True)
+    path = os_app.vault.root / latest["path"]
+    path.write_text(path.read_text().replace("status: active", "status: Archived"))
+    context = os_app.query("context", project="App")
+    assert context["checkpoint"]["path"] == current["path"]
+    assert not context["warnings"]
+    path.write_text("---\nupdated: 2026-02-30\n---\n")
+    context = os_app.query("context", project="App")
+    assert context["checkpoint"]["path"] == current["path"]
+    assert context["warnings"] and path.name not in str(context)
