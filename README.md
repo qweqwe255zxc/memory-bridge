@@ -3,7 +3,7 @@
 [![Checks](https://github.com/qweqwe255zxc/memory-bridge/actions/workflows/checks.yml/badge.svg)](https://github.com/qweqwe255zxc/memory-bridge/actions/workflows/checks.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-31564b)](LICENSE)
 
-[Download v0.3.0](https://github.com/qweqwe255zxc/memory-bridge/releases/tag/v0.3.0) · [Русская версия](README.ru.md) · [Verification](docs/VERIFICATION.md) · [Data access](SECURITY.md)
+[Download v0.3.1](https://github.com/qweqwe255zxc/memory-bridge/releases/tag/v0.3.1) · [Русская версия](README.ru.md) · [Verification](docs/VERIFICATION.md) · [Data access](SECURITY.md)
 
 Save a decision in one Codex chat and pick up the same project in another.
 The handoff is an ordinary Markdown file you can open in Obsidian or any text editor.
@@ -20,7 +20,7 @@ A live chat needs an authenticated Codex client.
 
 ## Get the source
 
-Download the [source kit](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.3.0/Memory-Bridge-source.zip)
+Download the [source kit](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.3.1/Memory-Bridge-source.zip)
 or clone the repository.
 
 ```sh

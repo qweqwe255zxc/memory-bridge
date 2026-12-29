@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 · 2026-12-29
+
+- Match complete project names and IDs in search. Handle equivalent Unicode
+  spellings consistently in project history, Personal OS and local Git bindings.
+- Compare session timestamps in UTC. Keep the latest session summary visible
+  after registration. Saving retired content again creates an active checkpoint
+  without changing the archived file.
+- Restore empty vaults and preserve literal backslashes in POSIX filenames
+  using a version 2 manifest when needed. Verification and restore now apply
+  the same checks to archive paths.
+- Resolve relative Markdown wikilinks in `doctor` against visible note paths.
+
 ## 0.3.0 · 2026-12-29
 
 - Detect Git worktrees during project registration and ask before enabling
