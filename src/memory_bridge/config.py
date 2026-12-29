@@ -21,6 +21,7 @@ class Settings(BaseModel):
     language: Literal["en", "ru"] = "en"
     personal_os: bool = False
     personal_writes: bool = False
+    git_repositories: dict[str, Path] = Field(default_factory=dict)
     ollama_url: str = "http://127.0.0.1:11434"
     embedding_model: str = ""
     embedding_revision: str = "1"
@@ -40,6 +41,13 @@ class Settings(BaseModel):
             raise ValueError("Set embedding_model explicitly when enabling Ollama")
         if self.model_path is not None:
             object.__setattr__(self, "model_path", self.model_path.expanduser().resolve())
+        repositories = {}
+        for project, root in self.git_repositories.items():
+            name = project.strip().casefold()
+            if not name or name in repositories:
+                raise ValueError("Git repository bindings need distinct project names")
+            repositories[name] = root.expanduser().resolve()
+        object.__setattr__(self, "git_repositories", repositories)
         object.__setattr__(self, "vault", vault)
         object.__setattr__(self, "data_dir", data)
         return self
@@ -50,10 +58,20 @@ def load_settings(config: Path | None = None, vault: Path | None = None) -> Sett
     values = {}
     if config.is_file():
         values = tomllib.loads(config.read_text(encoding="utf-8"))
+        base = config.resolve().parent
         for key in ("vault", "data_dir", "model_path"):
             if key in values:
                 path = Path(values[key]).expanduser()
-                values[key] = path if path.is_absolute() else config.resolve().parent / path
+                values[key] = base / path
+        if "git_repositories" in values:
+            bindings = values["git_repositories"]
+            if not isinstance(bindings, dict) or not all(
+                isinstance(path, str) and path.strip() for path in bindings.values()
+            ):
+                raise ValueError("git_repositories must map project names to repository paths")
+            values["git_repositories"] = {
+                name: base / Path(path).expanduser() for name, path in bindings.items()
+            }
     elif config != Path("memory-bridge.toml") or "MEMORY_BRIDGE_CONFIG" in os.environ:
         raise ValueError(f"Configuration file not found: {config}")
     if vault is not None:

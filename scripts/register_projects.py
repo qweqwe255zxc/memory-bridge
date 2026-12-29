@@ -7,13 +7,15 @@ import json
 from pathlib import Path
 
 from memory_bridge.config import load_settings
+from memory_bridge.git_bindings import prompt
 from memory_bridge.index import MemoryIndex
 from memory_bridge.projects import ProjectCheckpoint, Projects
 
 
 def register(registry: Path, config: Path, *, apply: bool = False) -> list[dict]:
     rows = json.loads(registry.read_text(encoding="utf-8"))
-    projects = Projects(MemoryIndex(load_settings(config)))
+    settings = load_settings(config)
+    projects = Projects(MemoryIndex(settings))
     known = {p["project"].casefold() for p in projects.list()}
     results = []
     for row in rows:
@@ -31,7 +33,8 @@ def register(registry: Path, config: Path, *, apply: bool = False) -> list[dict]
             artifacts=[row["path"]] if row.get("path") else [],
         )
         if apply:
-            results.append(projects.save(checkpoint, apply=True))
+            results.append(prompt(settings, projects.save(checkpoint, apply=True)))
+            known.add(checkpoint.project.casefold())
         else:
             results.append(
                 {"project": row["name"], "status": "preview", "checkpoint": checkpoint.model_dump()}

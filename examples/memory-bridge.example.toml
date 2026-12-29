@@ -17,3 +17,7 @@ language = "en"  # Set to "ru" for Russian note headings and Personal OS views.
 # ollama_url = "http://127.0.0.1:11434"
 # embedding_model = "your-local-embedding-model"
 # embedding_revision = "1"
+
+# Optional. Put this table last. Bind only trusted local Git worktree roots.
+# [git_repositories]
+# "Library" = "../library"

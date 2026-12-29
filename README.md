@@ -120,7 +120,7 @@ Codex / MCP client  <--- stdio --->  Memory Bridge  <-->  Markdown vault
 ```
 
 A checkpoint lives at `02_Projects/<project-id>/Sessions/<content-hash>.md`.
-Identical requests reuse that file. Resume selects the latest checkpoint in
+Identical requests with the same Git snapshot reuse that file. Resume selects the latest checkpoint in
 the named project. Earlier sessions remain available as history. No automatic
 chat import or continuous conversation capture is provided.
 
@@ -140,6 +140,32 @@ Keep optional Personal OS disabled for the demo. To expose its queries, set
 `personal_os = true` in the TOML file and restart the server. Its record tool
 also needs `personal_writes = true` and project writes. Read-only mode takes
 precedence. Personal OS dates use Moscow time.
+
+## Compare a project with local Git
+
+In the development version, ask Codex to register Library in the current
+workspace or use the CLI.
+
+```sh
+memory project register Library --workspace ../library --apply
+```
+
+When the directory is a Git worktree root, the bridge asks whether to enable
+Git. Declining keeps the project registered. Projects without Git skip the
+question. To reset the choice, run `memory project git-forget Library`.
+
+Alternatively, add a trusted repository at the end of `memory-bridge.toml`
+and restart the MCP client. Manual configuration takes precedence.
+
+```toml
+[git_repositories]
+"Library" = "../library"
+```
+
+Save and resume Library as usual. The next session records the commit, branch
+and counts of local changes. Resume compares that snapshot with the current
+checkout. Older sessions still work. See the [Git handoff guide](docs/CODEX_PROJECTS.md#local-git-comparison)
+for the returned fields and privacy tradeoffs.
 
 ## Language
 

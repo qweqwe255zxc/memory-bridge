@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased · 0.3.0
+
+- Detect Git worktrees during project registration and ask before enabling
+  comparisons. Remember the choice locally for each project.
+- Bind projects to trusted local Git worktrees. Save the commit, branch and
+  working tree counts with a session. On resume, compare history, inspect
+  local changes and find decisions and next steps to review.
+
 ## 0.2.1 · 2026-12-28
 
 - Skip archived and outdated sessions when resuming a project. Warn when an

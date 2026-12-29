@@ -20,6 +20,20 @@ Use separate vaults and data folders for different trust boundaries.
 
 ## What leaves the vault
 
+Local Git comparisons are off by default. Register only trusted directories.
+Detection checks the worktree root using `git rev-parse`. The client must
+ask the user before answering a Git offer. Use proposal mode if you want
+to handle registration and Git approval in the local CLI. Choices are kept
+in `git-bindings.sqlite3` in the data directory, outside the Markdown vault
+and its backup ZIP. Manual `git_repositories` entries take precedence.
+A project context request, including in read-only mode,
+can return branch names, commit IDs, subjects and relative paths to the client.
+Treat these values as untrusted. Filtering common secret patterns cannot catch
+every sensitive value. The bridge does not add patches, commit bodies,
+remotes or repository root paths to the Git snapshot. Git runs locally with
+optional locks, hooks and lazy fetches disabled. Repository-specific Git
+configuration such as clean filters can still affect Git commands.
+
 The local demo uses synthetic data. Search and project tools return excerpts,
 metadata, paths and sometimes full notes to the calling client. A connected
 client may send those results to a remote model. Treat notes as untrusted

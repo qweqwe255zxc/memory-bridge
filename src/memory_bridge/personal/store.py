@@ -11,9 +11,11 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from ..git_bindings import registration_offer
 from ..i18n import translator
 from ..projects import project_identity
 from ..proposals import Proposals
+from ..sensitive import SECRET
 from ..vault import VaultError
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -70,12 +72,6 @@ CAUSES = {
 }
 RATINGS = {"independent", "hint", "answer", "unsolved", "сам", "подсказка", "ответ", "не решил"}
 DAYS = (1, 3, 7, 14, 30)
-SECRET = re.compile(
-    r"(?i)(?:-----BEGIN [\w ]*PRIVATE KEY|\b(?:sk-[\w-]{14,}|gh[pousr]_[\w-]{16,}|"
-    r"github_pat_[\w-]{14,}|AKIA[A-Z\d]{16}|xox[baprs]-[\w-]{8,}|\d{7,}:\w[\w-]{25,})|"
-    r"\b(?:password|passwd|secret|пароль|токен|token|api[ _-]?key|authorization|access_token)"
-    r"\s*[\"']?\s*[:=]\s*\S|bearer\s+\S+|://[^\s/]+:[^\s/]+@|!\[.*?\]\(https?://|<img\b)"
-)
 
 
 def safe_content(data, language="en"):
@@ -520,10 +516,16 @@ class Store:
             self.vault.write_atomic(path, content, expected)
             if not batch:
                 self.index.sync()
+            offer = {}
+            if kind == "project" and not old and not batch:
+                offer = registration_offer(
+                    self.index.settings, meta["project"], fields.get("roots", [])
+                )
             return dict(
                 status="saved",
                 path=path,
                 key=key,
                 digest=self.vault.read(path).digest,
                 duplicate=False,
+                **offer,
             )

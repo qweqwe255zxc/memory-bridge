@@ -9,6 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import git_bindings
 from .backup import Backups
 from .config import load_settings
 from .diagnostics import doctor
@@ -80,6 +81,17 @@ def parser() -> argparse.ArgumentParser:
     )
     project_commands = project.add_subparsers(dest="project_command", required=True)
     project_commands.add_parser("list")
+    register = project_commands.add_parser("register", help="Register a project without a session")
+    register.add_argument("project")
+    register.add_argument("--workspace", type=Path, help="Local project directory")
+    register.add_argument("--apply", action="store_true", help="Register now, not Git consent")
+    decision = project_commands.add_parser("git-decision", help="Answer a pending Git question")
+    decision.add_argument("offer_id")
+    answer = decision.add_mutually_exclusive_group(required=True)
+    answer.add_argument("--enable", dest="enable", action="store_true")
+    answer.add_argument("--decline", dest="enable", action="store_false")
+    forget = project_commands.add_parser("git-forget", help="Remove a local Git choice")
+    forget.add_argument("project")
     project_context = project_commands.add_parser("context")
     project_context.add_argument("project")
     project_context.add_argument("--token-budget", type=int, default=6000)
@@ -179,7 +191,7 @@ def run(args: argparse.Namespace) -> int:
         elif args.action == "record":
             if not args.apply:
                 raise ValueError("Explicit --apply required")
-            emit(app.record(**params))
+            emit(git_bindings.prompt(settings, app.record(**params)))
         else:
             emit(app.query(args.action, **params))
         return 0
@@ -220,11 +232,28 @@ def run(args: argparse.Namespace) -> int:
             emit(projects.list())
         elif args.project_command == "context":
             emit(projects.context(args.project, args.token_budget))
-        elif args.project_command == "save":
-            checkpoint = ProjectCheckpoint.model_validate_json(
-                args.file.read_text(encoding="utf-8")
-            )
-            emit(projects.save(checkpoint, apply=args.apply))
+        elif args.project_command == "git-decision":
+            emit(git_bindings.decide(settings, args.offer_id, args.enable))
+        elif args.project_command == "git-forget":
+            emit(git_bindings.forget(settings, args.project))
+        elif args.project_command in ("save", "register"):
+            if args.project_command == "register":
+                checkpoint = ProjectCheckpoint(
+                    project=args.project,
+                    kind="registration",
+                    summary="Проект зарегистрирован."
+                    if settings.language == "ru"
+                    else "Project registered.",
+                    source="memory:project-register",
+                    artifacts=[str(args.workspace.expanduser().absolute())]
+                    if args.workspace
+                    else [],
+                )
+            else:
+                checkpoint = ProjectCheckpoint.model_validate_json(
+                    args.file.read_text(encoding="utf-8")
+                )
+            emit(git_bindings.prompt(settings, projects.save(checkpoint, apply=args.apply)))
     elif args.command == "backup":
         with Proposals(index).lock:
             emit({"backup": str(Backups(settings).create())})
@@ -253,7 +282,7 @@ def run(args: argparse.Namespace) -> int:
         elif args.command == "approve":
             if not args.yes:
                 raise ValueError("Review memory preview ID, then confirm: memory approve ID --yes")
-            emit(state.approve(args.proposal_id))
+            emit(git_bindings.prompt(settings, state.approve(args.proposal_id)))
         elif args.command == "reject":
             emit(state.reject(args.proposal_id))
         elif args.command == "history":

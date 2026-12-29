@@ -14,6 +14,7 @@ from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .backup import Backups
+from .git_bindings import registration_offer
 from .index import MemoryIndex
 from .vault import VaultError
 
@@ -253,6 +254,19 @@ class Proposals:
         }
 
     def approve(self, identity: str) -> dict[str, Any]:
+        result = self._apply(identity)
+        payload = result["payload"]
+        if payload.get("registration_paths"):
+            result.update(
+                registration_offer(
+                    self.index.settings,
+                    payload["metadata"]["project"],
+                    payload["registration_paths"],
+                )
+            )
+        return result
+
+    def _apply(self, identity: str) -> dict[str, Any]:
         # Deliberately exposed only to the local CLI, never to an AI tool or HTTP endpoint.
         with self.lock:
             proposal = self.get(identity)

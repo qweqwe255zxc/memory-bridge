@@ -64,7 +64,7 @@ The server cannot inspect the conversation to verify intent.
 A checkpoint lives at
 `02_Projects/<project-id>/Sessions/<content-hash>.md`. The bridge derives
 both identifiers. It preserves backups and a history of changes. Repeating
-the same request reuses the saved file, even after switching languages.
+the same request with the same Git snapshot reuses the saved file, even after switching languages.
 If somebody edited the file, the bridge refuses to overwrite their changes.
 
 A registration has type `project-registration`. Only a `project-checkpoint`
@@ -80,6 +80,76 @@ Use the returned `citation` verbatim. Line numbers start at the beginning
 of the file, including YAML. In `memory_get`, the first line of `text`
 corresponds to `body_start_line`. The citation covers the whole body even
 when the context excerpt is truncated.
+
+## Local Git comparison
+
+To register a project and check for Git, run the following command.
+
+```sh
+memory project register Library --workspace ../library --apply
+```
+
+The bridge checks the directory itself for a Git worktree, including linked
+worktrees. It skips nested folders without their own repository and projects
+without a workspace. The check runs after registration, including after local
+approval of a pending registration. Neither `--apply` nor `approve --yes`
+enables Git. An explicit yes enables the binding immediately. Enter defaults
+to no. The same check applies to `scripts/register_projects.py --apply` and
+new Personal OS project cards with absolute paths in `roots`.
+
+For MCP, use `memory_save_project` with `kind="registration"` and the verified
+absolute workspace in `artifacts`. If the client supports forms, answer the
+Git question there. Otherwise the client receives `git_offer` and must ask
+in chat before calling `memory_git_decision(offer_id, enable)`. The tool is
+available only with direct project writes. A noninteractive CLI returns the
+same question and ID in JSON. Use `memory project git-decision ID --enable`
+or `memory project git-decision ID --decline` to answer it. A pending question
+grants no access to commit history or working tree details.
+
+Choices are local to the data directory. Reset one with
+`memory project git-forget Library` and repeat the registration to choose
+again. Existing session snapshots remain intact. For multiple repositories
+or a manual override, add a table at the end of the local configuration
+and restart the MCP client. Use the project name from `memory project list`.
+Each path points to a trusted worktree root relative to the config file, or
+an absolute directory. Use `"."` for the directory containing the config.
+
+```toml
+[git_repositories]
+"Library" = "../library"
+"Book Club" = "/path/to/book-club"
+```
+
+The same configuration applies to CLI and MCP. A session save captures
+`head`, `branch` and counts of staged, unstaged, untracked and conflicted files
+under `git` in YAML. A file can have both staged and unstaged changes. A
+proposal captures Git when requested, even if approved later. A different
+commit, branch or count produces a new checkpoint. The snapshot cannot
+distinguish edits with identical counts at the same commit and branch.
+Registrations do not save snapshots. A failed Git read adds a warning and
+leaves the ordinary handoff available.
+
+Run `memory project context Library` or call `memory_project_context`.
+The optional top-level `git` field sits outside the Markdown byte budget.
+
+| Field | Interpretation |
+| --- | --- |
+| `relation` | `same`, `ahead`, `behind` or `diverged` compares current HEAD with the saved commit, independently of local changes. |
+| `saved`, `current`, `branch_changed` | Compare counts and branch names. Detached HEAD has a null branch. |
+| `ahead`, `behind`, `commits` | Counts of commits unique to each side and up to five recent commits unique to current HEAD. |
+| `changed_files`, `changed_files_count` | Up to 20 paths and the total size of the net file list between the two commits. |
+| `working_tree`, `working_tree_truncated` | Up to 20 current changes with Git status codes, e.g. `M.` staged, `.M` unstaged, `??` untracked. Renames appear as deletion and addition. Submodules and ignored untracked files are skipped. |
+| `review` | Up to ten decision or next-step lines that mention a listed file or share at least two terms with a returned commit subject. Follow each citation and verify the code before changing a plan. |
+
+`no_baseline` means the session lacked a commit. `unborn` means the current
+branch has no commit yet. `invalid_baseline`, `history_unavailable` and
+`unavailable` indicate invalid saved data, missing or unrelated history, or
+an inaccessible checkout. The bridge never backfills old notes. Current local
+changes can predate the checkpoint. A review hint cannot establish completion.
+
+Only configure repositories whose metadata you can share with your client.
+See [data access](../SECURITY.md). Remove a mapping and restart the client
+to stop live comparisons. Existing snapshots remain in their Markdown notes.
 
 ## Diagnose a handoff locally
 
