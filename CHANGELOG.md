@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased · 0.3.0
+## 0.3.0 · 2026-12-29
 
 - Detect Git worktrees during project registration and ask before enabling
   comparisons. Remember the choice locally for each project.

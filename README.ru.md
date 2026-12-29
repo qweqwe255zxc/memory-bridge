@@ -35,7 +35,7 @@ ChatGPT/Claude отложен до получения реальных обра�
 
 ## Установка одной командой на macOS
 
-Скачайте и распакуйте [исходники v0.2.1](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.2.1/Memory-Bridge-source.zip)
+Скачайте и распакуйте [исходники v0.3.0](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.3.0/Memory-Bridge-source.zip)
 или выполните команды ниже.
 
 ```sh
@@ -124,7 +124,7 @@ uv run memory --config examples/memory-bridge.example.toml search "SQLite"
 
 ## Сравнение проекта с локальным Git
 
-В версии для разработки попросите Codex «Зарегистрируй проект Библиотека
+Попросите Codex «Зарегистрируй проект Библиотека
 в текущей папке» или выполните команду в терминале.
 
 ```bash

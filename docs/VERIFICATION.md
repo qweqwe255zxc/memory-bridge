@@ -6,7 +6,15 @@ the locked semantic extra in a separate environment, set
 `MEMORY_BRIDGE_TEST_MODEL` to an existing local model and enable
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
 
-## Local release checks for v0.2.1
+## Local release checks for v0.3.0
+
+On macOS arm64 with Python 3.12.13 and uv 0.12.1, a clean copy passed
+166 base tests and skipped the two optional model tests. All 168 tests
+passed with local multilingual E5 enabled. The Git tests use temporary
+worktrees to cover registration consent, saved choices, uncommitted changes,
+diverged history and handoffs between separate MCP processes.
+
+## Earlier release checks for v0.2.1
 
 On macOS arm64 with Python 3.12.13 and uv 0.12.1, the base suite passed
 134 tests and skipped the two optional model tests. All 136 tests passed
