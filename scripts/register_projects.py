@@ -9,6 +9,7 @@ from pathlib import Path
 from memory_bridge.config import load_settings
 from memory_bridge.git_bindings import prompt
 from memory_bridge.index import MemoryIndex
+from memory_bridge.models import project_key
 from memory_bridge.projects import ProjectCheckpoint, Projects
 
 
@@ -16,10 +17,10 @@ def register(registry: Path, config: Path, *, apply: bool = False) -> list[dict]
     rows = json.loads(registry.read_text(encoding="utf-8"))
     settings = load_settings(config)
     projects = Projects(MemoryIndex(settings))
-    known = {p["project"].casefold() for p in projects.list()}
+    known = {project_key(p["project"]) for p in projects.list()}
     results = []
     for row in rows:
-        if row["name"].casefold() in known:
+        if project_key(row["name"]) in known:
             results.append({"project": row["name"], "status": "already-registered"})
             continue
         checkpoint = ProjectCheckpoint(
@@ -34,7 +35,7 @@ def register(registry: Path, config: Path, *, apply: bool = False) -> list[dict]
         )
         if apply:
             results.append(prompt(settings, projects.save(checkpoint, apply=True)))
-            known.add(checkpoint.project.casefold())
+            known.add(project_key(checkpoint.project))
         else:
             results.append(
                 {"project": row["name"], "status": "preview", "checkpoint": checkpoint.model_dump()}

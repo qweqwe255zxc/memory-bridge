@@ -71,7 +71,10 @@ A registration has type `project-registration`. Only a `project-checkpoint`
 counts as a saved session. Resume selects one project without including other
 projects or unrelated notes. It needs no embedding model or personal cards.
 
-Project lists and resume skip archived and outdated entries. If a file in
+Project lists and resume skip archived and outdated entries. Both prefer the
+most recent session over a later registration. Timestamps are compared in UTC.
+Saving the same content after archiving it creates a new active checkpoint
+and leaves the archived file intact. If a file in
 the selected project folder could not be read, check `warnings` before using
 the returned session. It may be older than the unreadable file. Run
 `memory doctor` locally for file names and details.

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .config import Settings
 from .git_context import is_worktree
+from .models import project_key
 
 
 def _path(settings: Settings) -> Path:
@@ -38,10 +39,21 @@ def _store(settings: Settings):
         db.close()
 
 
+def _binding(db: sqlite3.Connection, name: str) -> sqlite3.Row | None:
+    # v0.3.0 stored casefolded names without Unicode normalization. Never choose
+    # a repository automatically if two previous decisions now share one key.
+    db.row_factory = sqlite3.Row
+    db.create_function("project_key", 1, project_key)
+    rows = db.execute("SELECT * FROM bindings WHERE project_key(project)=?", (name,)).fetchall()
+    if len(rows) > 1:
+        raise ValueError("Ambiguous Git bindings. Reset the choice with git-forget.")
+    return rows[0] if rows else None
+
+
 def repository(
     settings: Settings, project: str, *, warnings: list[str] | None = None
 ) -> Path | None:
-    name = project.strip().casefold()
+    name = project_key(project)
     configured = settings.git_repositories.get(name)
     path = _path(settings)
     if configured or not path.exists():
@@ -50,10 +62,8 @@ def repository(
         if path.is_symlink():
             raise ValueError("Git bindings must not be a symlink")
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            row = db.execute(
-                "SELECT root FROM bindings WHERE project=? AND enabled=1", (name,)
-            ).fetchone()
-        return Path(row[0]) if row else None
+            row = _binding(db, name)
+        return Path(row["root"]) if row and row["enabled"] else None
     except (OSError, sqlite3.Error, ValueError):
         if warnings is not None:
             warnings.append("Local Git settings unavailable. Skipping Git.")
@@ -62,7 +72,7 @@ def repository(
 
 def registration_offer(settings: Settings, project: str, paths: list[str]) -> dict:
     """Only call after a successful registration, using its explicit workspace paths."""
-    name = project.strip().casefold()
+    name = project_key(project)
     if name in settings.git_repositories or not paths:
         return {}
     try:
@@ -79,11 +89,13 @@ def registration_offer(settings: Settings, project: str, paths: list[str]) -> di
             return {"warnings": ["Multiple Git worktrees found. Choose one in git_repositories."]}
         root = str(roots.pop())
         with _store(settings) as db:
-            db.execute(
-                "INSERT OR IGNORE INTO bindings(project,root,offer) VALUES(?,?,?)",
-                (name, root, uuid.uuid4().hex),
-            )
-            row = db.execute("SELECT * FROM bindings WHERE project=?", (name,)).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            row = _binding(db, name)
+            if row is None:
+                row = db.execute(
+                    "INSERT INTO bindings(project,root,offer) VALUES(?,?,?) RETURNING *",
+                    (name, root, uuid.uuid4().hex),
+                ).fetchone()
             if row["root"] != root:
                 return {"warnings": ["Different Git workspace on record. Binding unchanged."]}
             if row["enabled"] is not None:
@@ -116,8 +128,9 @@ def decide(settings: Settings, offer_id: str, enable: bool) -> dict:
         row = db.execute(
             "SELECT * FROM bindings WHERE offer=? AND enabled IS NULL", (offer_id,)
         ).fetchone()
-        if not row or row["project"] in settings.git_repositories:
+        if not row or project_key(row["project"]) in settings.git_repositories:
             raise ValueError("Git offer is invalid, already answered or overridden by config")
+        _binding(db, project_key(row["project"]))
         if enable and not is_worktree(Path(row["root"])):
             raise ValueError("Git worktree is no longer available")
         changed = db.execute(
@@ -130,12 +143,13 @@ def decide(settings: Settings, offer_id: str, enable: bool) -> dict:
 
 
 def forget(settings: Settings, project: str) -> dict:
-    name = project.strip().casefold()
+    name = project_key(project)
     if name in settings.git_repositories:
         raise ValueError("Remove this project's git_repositories entry from the config instead")
     if _path(settings).exists():
         with _store(settings) as db:
-            db.execute("DELETE FROM bindings WHERE project=?", (name,))
+            db.create_function("project_key", 1, project_key)
+            db.execute("DELETE FROM bindings WHERE project_key(project)=?", (name,))
     return {"project": project, "git_enabled": False}
 
 

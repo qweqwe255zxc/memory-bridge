@@ -16,6 +16,61 @@ from .config import Settings
 from .vault import VaultError
 
 
+def _member(relative: str) -> str:
+    # A backslash is literal on POSIX, but some ZIP readers treat it as a separator.
+    # A separate namespace keeps ordinary names such as "a%5Cb" unambiguous.
+    if "\\" in relative:
+        return "posix/" + relative.replace("%", "%25").replace("\\", "%5C")
+    return "vault/" + relative
+
+
+def _contents(archive: zipfile.ZipFile) -> tuple[dict, dict[str, str]]:
+    """Use exactly the same inventory and path checks for doctor and restore."""
+    members = archive.infolist()
+    if len(members) > 100_000 or sum(m.file_size for m in members) > 10_000_000_000:
+        raise VaultError("Backup exceeds size limits")
+    names = {m.filename for m in members}
+    if len(names) != len(members):
+        raise VaultError("Backup contains duplicate members")
+    if "manifest.json" not in names:
+        raise VaultError("Backup manifest is missing")
+    manifest = json.loads(archive.read("manifest.json"))
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("version") not in (1, 2)
+        or not isinstance(manifest.get("files"), dict)
+    ):
+        raise VaultError("Invalid backup manifest")
+    files = manifest["files"]
+    if names != files.keys() | {"manifest.json"}:
+        raise VaultError("Backup members do not match manifest")
+    targets = {}
+    for name in files:
+        info = archive.getinfo(name)
+        if stat.S_ISLNK(info.external_attr >> 16) or info.is_dir():
+            raise VaultError("Backup contains links or unexpected directories")
+        path = PurePosixPath(name)
+        if path.as_posix() != name or ".." in path.parts or "\\" in name:
+            raise VaultError("Invalid backup member path")
+        if name == "state.sqlite3" or name.startswith("vault/"):
+            targets[name] = name
+        elif manifest["version"] == 2 and name.startswith("posix/") and os.name == "posix":
+            relative = name.removeprefix("posix/").replace("%5C", "\\").replace("%25", "%")
+            if _member(relative) != name:
+                raise VaultError("Invalid encoded backup member path")
+            targets[name] = "vault/" + relative
+        else:
+            raise VaultError("Invalid backup member path")
+    return manifest, targets
+
+
+def _checked_read(archive: zipfile.ZipFile, name: str, digest: str) -> bytes:
+    raw = archive.read(name)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise VaultError("Backup checksum mismatch")
+    return raw
+
+
 class Backups:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -63,7 +118,7 @@ class Backups:
                         ):
                             raise VaultError("File changed during backup; retry")
                         relative = (Path(base) / name).relative_to(self.settings.vault).as_posix()
-                        member = "vault/" + relative
+                        member = _member(relative)
                         archive.writestr(member, raw)
                         manifest[member] = hashlib.sha256(raw).hexdigest()
                 state = self.settings.data_dir / "state.sqlite3"
@@ -84,13 +139,15 @@ class Backups:
                     "manifest.json",
                     json.dumps(
                         {
-                            "version": 1,
+                            "version": 2 if any(n.startswith("posix/") for n in manifest) else 1,
                             "created": datetime.now(UTC).isoformat(),
                             "files": manifest,
                         },
                         ensure_ascii=False,
                     ),
                 )
+            with zipfile.ZipFile(temporary) as archive:
+                _contents(archive)
             with open(temporary, "rb") as stream:
                 os.fsync(stream.fileno())
             os.replace(temporary, destination)
@@ -107,33 +164,17 @@ class Backups:
     def verify(archive_path: Path) -> dict[str, object]:
         try:
             with zipfile.ZipFile(archive_path) as archive:
-                members = archive.infolist()
-                if len(members) > 100_000 or sum(m.file_size for m in members) > 10_000_000_000:
-                    raise VaultError("Backup exceeds verification size limits")
-                if archive.testzip() is not None:
-                    raise VaultError("Backup CRC check failed")
-                manifest = json.loads(archive.read("manifest.json"))
-                if (
-                    not isinstance(manifest, dict)
-                    or manifest.get("version") != 1
-                    or not isinstance(manifest.get("files"), dict)
-                ):
-                    raise VaultError("Invalid backup manifest")
-                expected = manifest["files"]
-                if (
-                    set(archive.namelist()) != set(expected) | {"manifest.json"}
-                    or len(archive.namelist()) != len(expected) + 1
-                ):
-                    raise VaultError("Backup members do not match manifest")
-                for name, digest in expected.items():
-                    if hashlib.sha256(archive.read(name)).hexdigest() != digest:
-                        raise VaultError("Backup checksum mismatch")
-                return {"files": len(expected), "created": manifest.get("created")}
+                manifest, targets = _contents(archive)
+                for name, digest in manifest["files"].items():
+                    _checked_read(archive, name, digest)
+                return {"files": len(targets), "created": manifest.get("created")}
+        except VaultError:
+            raise
         except (zipfile.BadZipFile, KeyError, ValueError, TypeError) as exc:
             raise VaultError("Backup verification failed") from exc
 
     @staticmethod
-    def restore(archive_path: Path, destination: Path) -> dict[str, str]:
+    def restore(archive_path: Path, destination: Path) -> dict[str, str | None]:
         destination = destination.expanduser().absolute()
         if destination.exists() or destination.is_symlink():
             raise VaultError(
@@ -141,47 +182,17 @@ class Backups:
             )
         destination.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive_path) as archive:
-            members = archive.infolist()
-            if len(members) > 100_000 or sum(m.file_size for m in members) > 10_000_000_000:
-                raise VaultError("Backup exceeds restore size limits")
-            names = [m.filename for m in members]
-            if len(names) != len(set(names)):
-                raise VaultError("Backup contains duplicate members")
-            if "manifest.json" not in names:
-                raise VaultError("Backup manifest is missing")
-            manifest = json.loads(archive.read("manifest.json"))
-            if (
-                not isinstance(manifest, dict)
-                or manifest.get("version") != 1
-                or not isinstance(manifest.get("files"), dict)
-            ):
-                raise VaultError("Invalid backup manifest")
-            expected = manifest["files"]
-            if set(names) != set(expected) | {"manifest.json"}:
-                raise VaultError("Backup members do not match manifest")
-            for name in expected:
-                path = PurePosixPath(name)
-                if (
-                    path.is_absolute()
-                    or path.as_posix() != name
-                    or ".." in path.parts
-                    or "\\" in name
-                    or not (name.startswith("vault/") or name == "state.sqlite3")
-                ):
-                    raise VaultError("Invalid backup member path")
-                info = archive.getinfo(name)
-                if stat.S_ISLNK(info.external_attr >> 16) or info.is_dir():
-                    raise VaultError("Backup contains links or unexpected directories")
+            manifest, targets = _contents(archive)
             # Verify before publishing restored files. No extractall and no overwrites.
             staging = Path(tempfile.mkdtemp(prefix=".memory-restore-", dir=destination.parent))
             try:
-                for name, digest in expected.items():
-                    raw = archive.read(name)
-                    if hashlib.sha256(raw).hexdigest() != digest:
-                        raise VaultError("Backup checksum mismatch")
-                    target = staging / name
+                (staging / "vault").mkdir(mode=0o700)
+                for name, digest in manifest["files"].items():
+                    raw = _checked_read(archive, name, digest)
+                    target = staging / targets[name]
                     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    target.write_bytes(raw)
+                    with target.open("xb") as stream:
+                        stream.write(raw)
                     target.chmod(0o600)
                 if destination.exists():
                     raise VaultError("Restore destination appeared during restore")
@@ -189,4 +200,7 @@ class Backups:
             finally:
                 if staging.exists():
                     shutil.rmtree(staging)
-        return {"vault": str(destination / "vault"), "state": str(destination / "state.sqlite3")}
+        return {
+            "vault": str(destination / "vault"),
+            "state": str(destination / "state.sqlite3") if "state.sqlite3" in targets else None,
+        }

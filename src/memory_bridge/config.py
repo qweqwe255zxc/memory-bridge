@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .models import project_key
+
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -43,7 +45,7 @@ class Settings(BaseModel):
             object.__setattr__(self, "model_path", self.model_path.expanduser().resolve())
         repositories = {}
         for project, root in self.git_repositories.items():
-            name = project.strip().casefold()
+            name = project_key(project)
             if not name or name in repositories:
                 raise ValueError("Git repository bindings need distinct project names")
             repositories[name] = root.expanduser().resolve()

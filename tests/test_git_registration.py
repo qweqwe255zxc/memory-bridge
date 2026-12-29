@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -256,3 +257,54 @@ def test_multiple_repositories_require_manual_selection(index, repo, tmp_path):
     result = Projects(index).save(item, apply=True)
     assert "git_offer" not in result and result["warnings"]
     assert git_bindings.repository(index.settings, "Demo") is None
+
+
+def test_unicode_git_binding_survives_legacy_spelling(index, repo):
+    settings = index.settings
+    projects = Projects(index)
+    item = registration(repo).model_copy(update={"project": "Мой"})
+    offer = projects.save(item, apply=True)["git_offer"]
+    git_bindings.decide(settings, offer["id"], True)
+    db = sqlite3.connect(index.data / "git-bindings.sqlite3")
+    try:
+        with db:
+            db.execute("UPDATE bindings SET project=?", ("мои\u0306",))
+    finally:
+        db.close()
+    assert git_bindings.repository(settings, "Мой") == repo.resolve()
+    alternate = item.model_copy(update={"project": "Мои\u0306"})
+    assert "git_offer" not in projects.save(alternate, apply=True)
+    assert projects.save(alternate.model_copy(update={"kind": "session"}), apply=True)["git"]
+    assert projects.context("Мой")["git"]["current"]["branch"] == "main"
+    git_bindings.forget(settings, "Мой")
+    assert git_bindings.repository(settings, "Мои\u0306") is None
+
+
+def test_unicode_config_aliases_are_ambiguous(config):
+    with config.open("a") as stream:
+        stream.write('[git_repositories]\n"Мой" = "."\n"Мои\u0306" = "elsewhere"\n')
+    with pytest.raises(ValueError, match="distinct"):
+        load_settings(config)
+
+
+def test_conflicting_legacy_git_choices_require_reset(index, repo):
+    settings = index.settings
+    offer = git_bindings.registration_offer(settings, "Мой", [str(repo)])["git_offer"]
+    db = sqlite3.connect(index.data / "git-bindings.sqlite3")
+    try:
+        with db:
+            db.execute(
+                "INSERT INTO bindings(project,root,enabled) VALUES(?,?,1)",
+                ("мои\u0306", str(repo)),
+            )
+    finally:
+        db.close()
+    warnings = []
+    assert git_bindings.repository(settings, "Мои\u0306", warnings=warnings) is None
+    assert warnings
+    with pytest.raises(ValueError, match="Ambiguous"):
+        git_bindings.decide(settings, offer["id"], True)
+    git_bindings.forget(settings, "Мой")
+    new = git_bindings.registration_offer(settings, "Мои\u0306", [str(repo)])
+    assert new["git_offer"]["id"] != offer["id"]
+    assert git_bindings.repository(settings, "Мой") is None

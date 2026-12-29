@@ -29,8 +29,16 @@ external database or cloud storage.
 
 A backup contains vault files and a consistent SQLite backup of the state
 database. Symlinks and `.git` are excluded. Back up Git history separately.
-Restore into a new directory, inspect it and rebuild its index. Run
-`memory doctor` to check the installation.
+Restore into a new directory, inspect it and rebuild its index. Restore always
+creates `vault/`, even for an empty vault. If there was no state database,
+the returned `state` is null. Run `memory doctor` to check the installation.
+
+Ordinary archives keep the version 1 manifest. When a POSIX filename contains
+a literal backslash, version 2 stores that path under `posix/` with percent signs
+and backslashes escaped as `%25` and `%5C`. Restore with a version 2 capable
+client on POSIX. Both verification and restore reject raw backslashes in ZIP
+member names. If a legacy archive contains such names, make a fresh backup
+from the original vault before relying on it.
 
 ## Search
 
@@ -43,7 +51,11 @@ Restore into a new directory, inspect it and rebuild its index. Run
    E5 uses `query:` and `passage:` prefixes and normalized vectors. Download
    weights explicitly. The local loader uses CPU, safetensors,
    `local_files_only=True` and `trust_remote_code=False`.
-5. Apply filters before ranking. Combine BM25 and exact cosine scores with
+5. Apply filters before ranking. Match the complete project name or ID,
+   ignoring case and Unicode normalization differences. For notes without
+   project metadata, use the immediate project folder in `02_Projects/` or
+   whole path components, filename stems and tags elsewhere.
+   Combine BM25 and exact cosine scores with
    reciprocal rank fusion (k = 60). Recent updates can add up to 2% to the
    score. Archived and outdated entries are hidden by default.
 6. Recheck access and the file hash before returning a hit. Discard stale

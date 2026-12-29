@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
@@ -11,13 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from . import git_bindings, git_context
 from .i18n import translator
 from .index import MemoryIndex, lexical
-from .models import Note, SyncReport, is_archived
+from .models import Note, SyncReport, is_archived, project_key, updated_at
 from .proposals import Proposals
 from .vault import VaultError
 
 
 def project_identity(name: str) -> str:
-    normalized = unicodedata.normalize("NFKC", name).strip().casefold()
+    normalized = project_key(name)
     slug = re.sub(r"[^\w]+", "-", normalized, flags=re.UNICODE).strip("-_")[:48] or "project"
     suffix = hashlib.sha256(normalized.encode()).hexdigest()[:12]
     return f"{slug}-{suffix}"
@@ -162,7 +161,7 @@ class Projects:
             notes.append({"note": note, "project": name, "project_id": identity})
         notes.sort(
             key=lambda n: (
-                str(n["note"].metadata.get("updated", n["note"].metadata.get("created", ""))),
+                updated_at(n["note"].metadata),
                 n["note"].path,
             ),
             reverse=True,
@@ -172,6 +171,9 @@ class Projects:
     def list(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
         grouped: dict[str, dict[str, Any]] = {}
         notes, report = self._notes(include_archived=include_archived)
+        # Stable partition preserves date order within each type. As in context(),
+        # only use a registration or project card when no checkpoint is available.
+        notes.sort(key=lambda item: item["note"].metadata.get("type") != "project-checkpoint")
         for item in notes:
             identity, note = item["project_id"], item["note"]
             if identity not in grouped:
@@ -190,7 +192,11 @@ class Projects:
             grouped[identity]["notes"] += 1
             if note.metadata.get("type") == "project-checkpoint":
                 grouped[identity]["checkpoints"] += 1
-        return list(grouped.values())
+        return sorted(
+            grouped.values(),
+            key=lambda p: updated_at({"updated": p["latest_updated"]}),
+            reverse=True,
+        )
 
     def save(self, checkpoint: ProjectCheckpoint, *, apply: bool = False) -> dict[str, Any]:
         language = self.index.settings.language
@@ -203,7 +209,7 @@ class Projects:
         matches = [
             p
             for p in self.list(include_archived=True)
-            if p["project"].casefold() == checkpoint.project.casefold()
+            if project_key(p["project"]) == project_key(checkpoint.project)
         ]
         if len({p["project_id"] for p in matches}) > 1:
             raise ValueError("Ambiguous project name; use a distinct project name")
@@ -231,17 +237,24 @@ class Projects:
                 # Preserve the exact pre-Git digest for unbound projects and registrations.
                 canonical += "\n" + json.dumps(snapshot, sort_keys=True)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
-        relative = f"02_Projects/{identity}/Sessions/{digest}.md"
-        if not self.index.vault.permitted(relative):
-            raise VaultError("Project is excluded by vault configuration")
         state = Proposals(self.index)
         # Serialize deduplication across processes, including the apply step.
         with state.lock:
-            try:
-                existing = self.index.vault.read(relative)
-            except VaultError:
-                # Existing excluded/invalid files must never be replaced or revealed.
-                existing = None
+            while True:
+                relative = f"02_Projects/{identity}/Sessions/{digest}.md"
+                if not self.index.vault.permitted(relative):
+                    raise VaultError("Project is excluded by vault configuration")
+                try:
+                    existing = self.index.vault.read(relative)
+                except VaultError:
+                    # Atomic creation will refuse to replace an unreadable file.
+                    existing = None
+                    break
+                if not is_archived(existing.metadata):
+                    break
+                # A retired checkpoint cannot acknowledge a new save. Derive a stable
+                # successor so retries share the same proposal and active checkpoint.
+                digest = hashlib.sha256(f"{digest}:successor".encode()).hexdigest()
             if existing is not None:
                 # The payload hash predates localization. Accept only exact known renderings.
                 expected = {
@@ -309,7 +322,7 @@ class Projects:
         matches = [
             n
             for n in notes
-            if n["project_id"] == project or n["project"].casefold() == project.casefold()
+            if n["project_id"] == project or project_key(n["project"]) == project_key(project)
         ]
         identities = {n["project_id"] for n in matches}
         if not matches:
@@ -327,7 +340,7 @@ class Projects:
         git = None
         # A note with a borrowed ID must not redirect a lookup to another repository.
         if root is not None and (
-            project.casefold() == name.casefold() or project == project_identity(name)
+            project_key(project) == project_key(name) or project == project_identity(name)
         ):
             git = git_context.compare(root, note.metadata.get("git") if checkpoints else None)
             git["review"] = _review_hints(note, git) if checkpoints else []

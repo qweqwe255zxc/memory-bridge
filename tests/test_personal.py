@@ -278,3 +278,22 @@ def test_personal_context_skips_retired_and_warns_on_unreadable_session(os_app):
     context = os_app.query("context", project="App")
     assert context["checkpoint"]["path"] == current["path"]
     assert context["warnings"] and path.name not in str(context)
+
+
+def test_personal_context_matches_project_history_across_spelling_and_timezones(os_app):
+    put(os_app, "project", "app", project="Мой", status="Active")
+    projects = Projects(os_app.index)
+    for summary, stamp in [
+        ("older", "2026-12-29T15:00:00+03:00"),
+        ("newer", "2026-12-29T13:00:00Z"),
+    ]:
+        item = ProjectCheckpoint(project="Мой", summary=summary, source="test")
+        saved = projects.save(item, apply=True)
+        path = os_app.vault.root / saved["path"]
+        content = re.sub(r"(?m)^updated: .*$", f"updated: '{stamp}'", path.read_text())
+        if summary == "newer":
+            content = content.replace("project: Мой", "project: Мои\u0306")
+        path.write_text(content)
+    result = os_app.query("context", project="Мои\u0306")
+    assert result["checkpoint"]["project_summary"] == "newer"
+    assert result["checkpoint"]["path"] == projects.context("Мой")["path"]

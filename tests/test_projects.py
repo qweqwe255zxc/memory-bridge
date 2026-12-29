@@ -388,3 +388,74 @@ def test_corrupt_session_warns_only_affected_project(index: MemoryIndex, damage:
     path.write_text(original)
     assert not projects.context("Library")["warnings"]
     assert projects.context("Library")["latest_note_id"] == latest["note_id"]
+
+
+@pytest.mark.parametrize("status", ["archived", "outdated"])
+def test_resaving_retired_checkpoint_preserves_archive(index, status):
+    projects = Projects(index)
+    state = Proposals(index)
+    saved = projects.save(checkpoint(), apply=True)
+    for _ in range(2):
+        change = state.update(saved["note_id"], Changes(status=status), "test")
+        state.approve(change["id"])
+        archived = index.settings.vault / saved["path"]
+        before = archived.read_bytes()
+        pending = projects.save(checkpoint())
+        assert pending["status"] == "pending"
+        saved = projects.save(checkpoint(), apply=True)
+        assert not saved["duplicate"] and saved["note_id"] == pending["proposal_id"]
+        assert archived.read_bytes() == before
+        assert projects.context("Library")["latest_note_id"] == saved["note_id"]
+        retry = projects.save(checkpoint(), apply=True)
+        assert retry["duplicate"] and retry["path"] == saved["path"]
+    assert projects.list()[0]["checkpoints"] == 1
+    assert projects.list(include_archived=True)[0]["checkpoints"] == 3
+
+
+def test_registration_does_not_replace_session_summary(index):
+    projects = Projects(index)
+    first = projects.save(checkpoint(), apply=True)
+    projects.save(
+        checkpoint(summary="Registered").model_copy(update={"kind": "registration"}), apply=True
+    )
+    item = projects.list()[0]
+    assert item["summary"] == checkpoint().summary
+    assert item["path"] == first["path"]
+    assert item["note_id"] == projects.context("Library")["latest_note_id"]
+    assert item["notes"] == 2 and item["checkpoints"] == 1
+
+
+def test_checkpoint_order_uses_instant_across_timezones(index):
+    projects = Projects(index)
+    for summary, stamp in [
+        ("older", "2026-12-29T15:00:00+03:00"),
+        ("newer", "2026-12-29T13:00:00Z"),
+        ("undated", "unknown"),
+    ]:
+        result = projects.save(checkpoint(summary=summary), apply=True)
+        file = index.settings.vault / result["path"]
+        lines = file.read_text().splitlines(keepends=True)
+        file.write_text(
+            "".join(
+                f"updated: '{stamp}'\n" if line.startswith("updated:") else line for line in lines
+            )
+        )
+    assert projects.list()[0]["summary"] == "newer"
+    assert "newer" in projects.context("Library")["markdown"]
+    assert [r["metadata"]["project_summary"] for r in index.recent()] == [
+        "newer",
+        "older",
+        "undated",
+    ]
+
+
+def test_unicode_project_history_includes_preexisting_variants(index):
+    projects = Projects(index)
+    a = projects.save(checkpoint("Мой", "first"), apply=True)
+    b = projects.save(checkpoint("Мои\u0306", "second"), apply=True)
+    file = index.settings.vault / b["path"]
+    file.write_text(file.read_text().replace("project: Мой", "project: Мои\u0306"))
+    for name in ("Мой", "Мои\u0306", a["project_id"]):
+        context = projects.context(name)
+        assert context["latest_note_id"] == b["note_id"]
+        assert context["history"][0]["note_id"] == a["note_id"]

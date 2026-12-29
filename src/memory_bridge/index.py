@@ -18,7 +18,16 @@ from filelock import FileLock
 
 from .config import Settings
 from .embeddings import Embedder, EmbeddingError, make_embedder
-from .models import ContextResult, Hit, SearchFilters, SearchResult, SyncReport, is_archived
+from .models import (
+    ContextResult,
+    Hit,
+    SearchFilters,
+    SearchResult,
+    SyncReport,
+    is_archived,
+    project_key,
+    updated_at,
+)
 from .vault import Vault, VaultError
 
 _local = threading.local()
@@ -260,10 +269,25 @@ class MemoryIndex:
             return False
         if not set(filters.tags).issubset(tags):
             return False
-        for key in ("category", "project", "source"):
+        if filters.project:
+            wanted = project_key(filters.project)
+            if meta.get("project") or meta.get("project_id"):
+                candidates = [meta.get("project"), meta.get("project_id")]
+            else:
+                # Legacy notes may only carry a project folder, filename or tag.
+                path = Path(row["path"])
+                if len(path.parts) >= 3 and path.parts[0] == "02_Projects":
+                    candidates = [path.parts[1]]
+                else:
+                    candidates = [*path.parent.parts, path.stem, *tags]
+            if not wanted or not any(
+                isinstance(name, str) and project_key(name) == wanted for name in candidates
+            ):
+                return False
+        for key in ("category", "source"):
             value = getattr(filters, key)
             haystack = str(meta.get(key, ""))
-            if key in ("category", "project"):
+            if key == "category":
                 haystack += " " + row["path"] + " " + " ".join(tags)
             if value and value.casefold() not in haystack.casefold():
                 return False
@@ -338,16 +362,12 @@ class MemoryIndex:
                     result.warnings.append(str(exc))
 
         # Small recency tie-breaker; relevance remains the primary signal.
-        def ranking(item: tuple[int, float]) -> tuple[float, str, str, int]:
+        def ranking(item: tuple[int, float]) -> tuple[float, datetime, str, int]:
             identity, score = item
             row = rows[identity]
-            updated = str(json.loads(row["metadata"]).get("updated", ""))
-            try:
-                stamp = datetime.fromisoformat(updated).replace(tzinfo=UTC)
-                age = max(0, (datetime.now(UTC) - stamp).days)
-                score *= 1 + 0.02 * math.exp(-age / 90)
-            except ValueError:
-                pass
+            updated = updated_at(json.loads(row["metadata"]))
+            age = max(0, (datetime.now(UTC) - updated).days)
+            score *= 1 + 0.02 * math.exp(-age / 90)
             return (
                 score,
                 updated,
@@ -468,11 +488,7 @@ class MemoryIndex:
             rows = db.execute("SELECT note_id,path,title,metadata,digest FROM notes").fetchall()
         rows = sorted(
             rows,
-            key=lambda r: str(
-                json.loads(r["metadata"]).get(
-                    "updated", json.loads(r["metadata"]).get("created", "")
-                )
-            ),
+            key=lambda r: updated_at(json.loads(r["metadata"])),
             reverse=True,
         )
         output = []

@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 from ..i18n import translator
-from ..models import is_archived
+from ..models import is_archived, project_key, updated_at
 from .store import ARCHIVES, INDEPENDENT, MSK, Store, check_day
 
 
@@ -37,8 +37,8 @@ def choose(cards, workspace, project, language="en"):
         matches = [
             r
             for r in cards
-            if project.casefold()
-            in [r["project"].casefold(), r["title"].casefold(), r["project_id"], r["id"][4:]]
+            if project_key(project) in (project_key(r["project"]), project_key(r["title"]))
+            or project.casefold() in (r["project_id"], r["id"][4:])
         ]
     elif workspace:
         cwd = Path(workspace).expanduser().resolve()
@@ -276,6 +276,13 @@ class Personal(Store):
                     if p.startswith(tuple(f"{folder}/{key}/" for folder in ARCHIVES.values()))
                 ]
             return result
+        if card and (action == "context" or project):
+            selected = project_key(card["project"])
+            linked = [
+                r
+                for r in rows
+                if isinstance(r.get("project"), str) and project_key(r["project"]) == selected
+            ]
         if action == "context":
             result["preferences"] = [r["text"] for r in pick("preference") if active(r)][:3]
             result["focus"] = [
@@ -287,7 +294,6 @@ class Personal(Store):
                 else None
             )
             if card:
-                linked = [r for r in rows if r.get("project") == card["project"]]
                 result["decisions"] = [
                     brief(r, "reason updated source")
                     for r in linked
@@ -301,9 +307,10 @@ class Personal(Store):
                     and r["status"] != "done"
                 ][:5]
                 result["warnings"] = sync_report.project_warnings(card["project_id"])
-                last = next(
+                last = max(
                     (r for r in linked if r["type"] == "project-checkpoint" and not is_archived(r)),
-                    None,
+                    key=updated_at,
+                    default=None,
                 )
                 if last:
                     result["checkpoint"] = brief(last, "updated project_summary")
@@ -312,7 +319,7 @@ class Personal(Store):
         if action == "projects":
             return {**result, "projects": [brief(r, "project_id roots") for r in cards]}
         if project:
-            rows = [r for r in rows if r.get("project") == card["project"]]
+            rows = linked
             cards = [card]
         dormant = {r["project"] for r in cards if not active(r)}
         tasks = [r for r in pick("task") if r.get("project") not in dormant]

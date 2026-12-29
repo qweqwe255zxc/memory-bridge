@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+
+def project_key(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+def updated_at(metadata: dict[str, Any]) -> datetime:
+    """Compare ISO timestamps as instants. Treat naive dates as UTC and invalid dates as oldest."""
+    value = metadata.get("updated", metadata.get("created"))
+    try:
+        stamp = datetime.fromisoformat(str(value))
+        return stamp.astimezone(UTC) if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):
+        return datetime.min.replace(tzinfo=UTC)
 
 
 def is_archived(metadata: dict[str, Any]) -> bool:

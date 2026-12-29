@@ -63,6 +63,8 @@ def test_restore_rejects_traversal(tmp_path: Path, name: str):
             ),
         )
     with pytest.raises(VaultError, match="path"):
+        Backups.verify(archive)
+    with pytest.raises(VaultError, match="path"):
         Backups.restore(archive, tmp_path / "result")
     assert not (tmp_path / "result").exists()
 
@@ -207,3 +209,58 @@ def test_init_does_not_follow_dangling_gitignore(tmp_path: Path):
     (root / ".gitignore").symlink_to(outside)
     initialize_vault(root)
     assert not outside.exists()
+
+
+def test_backup_roundtrips_literal_backslashes_and_percent_names(index, tmp_path):
+    root = index.settings.vault
+    names = [r"notes\2026.md", "notes%5C2026.md", r"one\two/100%5C\done.md", "notes/2026.md"]
+    for name in names:
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(name)
+    backup = Backups(index.settings).create()
+    assert Backups.verify(backup)["files"] == len(names)
+    restored = Path(Backups.restore(backup, tmp_path / "out")["vault"])
+    for name in names:
+        assert (restored / name).read_text() == name
+
+
+@pytest.mark.parametrize("with_state", [False, True])
+def test_restore_empty_vault_creates_returned_directory(index, tmp_path, with_state):
+    if with_state:
+        Proposals(index)
+    result = Backups.restore(Backups(index.settings).create(), tmp_path / "out")
+    assert Path(result["vault"]).is_dir()
+    assert not list(Path(result["vault"]).iterdir())
+    assert bool(result.get("state")) == with_state
+
+
+def test_doctor_checks_relative_notes_against_real_paths(index):
+    root = index.settings.vault
+    other = write_note(root, "Doc.md", identity="doc")
+    write_note(root, "Other/Doc.md", identity="other")
+    write_note(
+        root,
+        "Folder/Note.md",
+        "[[../Doc]] [[../Doc.md#Heading|text]] [[../../Doc.md]] [[../Missing]]",
+    )
+    warnings = [w for w in doctor(index)["warnings"] if "wikilink" in w]
+    assert len(warnings) == 2
+    assert any("../../Doc.md" in w for w in warnings)
+    assert any("../Missing" in w for w in warnings)
+    other.unlink()
+    assert len([w for w in doctor(index)["warnings"] if "wikilink" in w]) == 4
+
+
+def test_doctor_rejects_unrestorable_legacy_backup(index):
+    backups = Backups(index.settings)
+    archive = backups.create()
+    name = r"vault/notes\2026.md"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr(name, b"example")
+        output.writestr(
+            "manifest.json",
+            json.dumps({"version": 1, "files": {name: hashlib.sha256(b"example").hexdigest()}}),
+        )
+    report = doctor(index)
+    assert not report["ok"]
+    assert any("backup member path" in e for e in report["errors"])

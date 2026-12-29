@@ -39,9 +39,11 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
                     errors.append(f"{path}: {exc}")
     except VaultError as exc:
         errors.append(str(exc))
+    note_paths = set()
     identities: dict[str, list[str]] = defaultdict(list)
     for note in notes:
         identities[note.note_id].append(note.path)
+        note_paths.update((note.path.casefold(), note.path[:-3].casefold()))
         names.update(
             {
                 note.path.casefold(),
@@ -59,11 +61,14 @@ def doctor(index: MemoryIndex) -> dict[str, object]:
             target = link.split("#", 1)[0].strip().casefold()
             if not target:
                 continue
-            local = (PurePosixPath(note.path).parent / target).as_posix().casefold()
-            if target in names or local in names:
+            # Explicit relative paths must resolve to an indexed path, never a
+            # same-named note in another folder or a file outside the vault.
+            local = posixpath.normpath(
+                (PurePosixPath(note.path).parent / target).as_posix().casefold()
+            )
+            if local in note_paths or local in attachments:
                 continue
-            # Resolve relative links only against the vault inventory, never the filesystem.
-            if target in attachments or posixpath.normpath(local) in attachments:
+            if not target.startswith(("./", "../")) and (target in names or target in attachments):
                 continue
             warnings.append(f"Unresolved wikilink in {note.path}: [[{link}]]")
     with index.connect() as db:

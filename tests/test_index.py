@@ -328,3 +328,24 @@ def test_context_clips_escaped_text_around_match(index: MemoryIndex):
     assert hit.text not in "".join(lines[hit.start_line : hit.end_line])
     assert hit.end_line == len(lines)
     assert source["citation"] == f"Learning.md:L{hit.start_line}-L{hit.end_line}"
+
+
+def test_project_filter_matches_whole_names_and_respects_metadata(index):
+    root = index.settings.vault
+    for name, project in [
+        ("App.md", "App Beta"),
+        ("Other.md", "App"),
+        ("App Beta.md", ""),
+        ("02_Projects/App/notes.md", ""),
+        ("02_Projects/App Beta/notes.md", ""),
+        ("02_Projects/App Beta/App.md", ""),
+        ("Tagged.md", ""),
+        ("Different/App.md", "Another"),
+    ]:
+        extra = f"project: {project}\n" if project else ""
+        write_note(root, name, "SQLite #app" if name == "Tagged.md" else "SQLite", extra, name)
+    hits = index.search("SQLite", filters=SearchFilters(project="App")).hits
+    assert {h.path for h in hits} == {"Other.md", "02_Projects/App/notes.md", "Tagged.md"}
+    hits = index.search("SQLite", filters=SearchFilters(project=" APP ")).hits
+    assert {h.path for h in hits} == {"Other.md", "02_Projects/App/notes.md", "Tagged.md"}
+    assert not index.search("SQLite", filters=SearchFilters(project="Ap")).hits
