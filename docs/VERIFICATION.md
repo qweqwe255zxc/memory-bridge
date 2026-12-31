@@ -6,21 +6,20 @@ the locked semantic extra in a separate environment, set
 `MEMORY_BRIDGE_TEST_MODEL` to an existing local model and enable
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
 
-## Local pre-release audit for v0.4.0
+## Local release checks for v0.4.0
 
-The development checkout passed 232 tests with offline multilingual E5.
+On macOS arm64 with Python 3.12.13 and uv 0.12.1, the checkout passed
+232 tests with offline multilingual E5.
 A clean installation from the locked dependencies passed 230 tests and
 skipped the two E5 checks. Starlette issued a deprecation warning about
 its test client using httpx. Ruff, CLI and stdio smoke checks, both demos,
 backup and restore, and the sample vault diagnostics passed.
 
-The wheel and source distribution were built and inspected locally. A
-temporary vault was indexed using the v0.3.1 tag and then read using the
-development wheel. After v0.3.1 reindexed a changed link, the next compact
-lookup recovered the new target. The test used the pre-release checkout
-with the package version still at 0.3.1.
+The release checks covered the source ZIP, wheel and source distribution.
+The v0.4.0 wheel read a temporary vault indexed by v0.3.1. After v0.3.1
+reindexed a changed link, the next compact lookup recovered the new target.
 
-## Compact context measurement (development)
+## Compact context measurement
 
 Run `uv run --locked python scripts/graph_demo.py` for a disposable Markdown
 vault and a read-only stdio client. It checks the decision, next step and
@@ -44,7 +43,7 @@ requests, client wrappers, duplicated representations and generated answers.
 They do not estimate the cost of a whole chat. Extra links can make a short
 handoff longer.
 
-## Local release checks for v0.3.1
+## Earlier release checks for v0.3.1
 
 On macOS arm64 with Python 3.12.13 and uv 0.12.1, a clean copy passed
 181 base tests and skipped the two optional model tests. All 183 tests

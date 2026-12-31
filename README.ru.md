@@ -35,7 +35,7 @@ ChatGPT/Claude отложен до получения реальных обра�
 
 ## Установка одной командой на macOS
 
-Скачайте и распакуйте [исходники v0.3.1](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.3.1/Memory-Bridge-source.zip)
+Скачайте и распакуйте [исходники v0.4.0](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.4.0/Memory-Bridge-source.zip)
 или выполните команды ниже.
 
 ```sh
@@ -122,7 +122,7 @@ uv run memory --config examples/memory-bridge.example.toml search "SQLite"
 шаблоны профиля исключены из поиска полем `memory_bridge: exclude`: уберите его
 только после заполнения и проверки фактов. Система не сочиняет сведения о вас.
 
-## Краткий контекст из графа Obsidian (разработка v0.4.0)
+## Краткий контекст из графа Obsidian (v0.4.0)
 
 «Продолжим Example» возвращает текущее состояние, решения и ближайшие шаги.
 На вопрос «Почему в Example выбрали SQLite?» можно запросить только фрагменты

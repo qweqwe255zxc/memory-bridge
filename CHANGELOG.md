@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased · 0.4.0
+## 0.4.0 · 2027-01-01
 
 - Add compact project context and focused topic lookup to CLI and MCP.
   The compact budget includes citations, source relationships and Git hints.
