@@ -94,7 +94,18 @@ def parser() -> argparse.ArgumentParser:
     forget.add_argument("project")
     project_context = project_commands.add_parser("context")
     project_context.add_argument("project")
-    project_context.add_argument("--token-budget", type=int, default=6000)
+    project_context.add_argument("--token-budget", type=int, help="Conservative UTF-8 byte limit")
+    project_context.add_argument(
+        "--compact",
+        action="store_true",
+        help="Short handoff and related notes, 2400 bytes by default",
+    )
+    project_context.add_argument("--topic", help="Focus on this topic and its links (compact)")
+    project_context.add_argument(
+        "--cross-project",
+        action="store_true",
+        help="Allow linked sources in other projects (compact)",
+    )
     project_save = project_commands.add_parser("save")
     project_save.add_argument("--file", type=Path, required=True, help="JSON project checkpoint")
     project_save.add_argument(
@@ -231,7 +242,15 @@ def run(args: argparse.Namespace) -> int:
         if args.project_command == "list":
             emit(projects.list())
         elif args.project_command == "context":
-            emit(projects.context(args.project, args.token_budget))
+            emit(
+                projects.context(
+                    args.project,
+                    args.token_budget,
+                    compact=args.compact,
+                    topic=args.topic,
+                    cross_project=args.cross_project,
+                )
+            )
         elif args.project_command == "git-decision":
             emit(git_bindings.decide(settings, args.offer_id, args.enable))
         elif args.project_command == "git-forget":

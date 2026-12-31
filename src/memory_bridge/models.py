@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -10,6 +12,13 @@ from pydantic import BaseModel, Field
 
 def project_key(name: str) -> str:
     return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+def project_identity(name: str) -> str:
+    normalized = project_key(name)
+    slug = re.sub(r"[^\w]+", "-", normalized, flags=re.UNICODE).strip("-_")[:48] or "project"
+    suffix = hashlib.sha256(normalized.encode()).hexdigest()[:12]
+    return f"{slug}-{suffix}"
 
 
 def updated_at(metadata: dict[str, Any]) -> datetime:
@@ -24,6 +33,11 @@ def updated_at(metadata: dict[str, Any]) -> datetime:
 
 def is_archived(metadata: dict[str, Any]) -> bool:
     return str(metadata.get("status", "")).casefold() in ("archived", "outdated")
+
+
+def session_order(path: str, updated: datetime) -> tuple[bool, datetime, str]:
+    """Copies elsewhere in the vault must not displace a saved project session."""
+    return path.startswith("02_Projects/"), updated, path
 
 
 @dataclass(frozen=True)
@@ -99,13 +113,29 @@ class SyncReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     skipped_paths: set[str] = Field(default_factory=set, exclude=True)
 
-    def project_warnings(self, project_id: str) -> list[str]:
+    def project_warnings(
+        self,
+        project_id: str,
+        latest: dict[str, Any] | None,
+        stale_days: int,
+        *,
+        now: datetime | None = None,
+    ) -> list[str]:
+        warnings = []
         if any(path.startswith(f"02_Projects/{project_id}/") for path in self.skipped_paths):
-            return [
-                "Some project notes were skipped. The latest session may be missing. "
-                "Run memory doctor."
-            ]
-        return []
+            warnings.append("Notes skipped. Check for missing sessions with memory doctor.")
+        if not latest or latest.get("type") != "project-checkpoint":
+            return warnings
+        stamp = updated_at(latest)
+        age = ((now or datetime.now(UTC)) - stamp).days
+        if stamp == datetime.min.replace(tzinfo=UTC):
+            warnings.append("Latest session date unknown. Verify current state.")
+        elif age < -1:
+            warnings.append("Latest session date is in the future. Verify its timestamp.")
+        elif age >= stale_days:
+            unit = "day" if age == 1 else "days"
+            warnings.append(f"Verify latest session from {stamp.date()} ({age} {unit} old).")
+        return warnings
 
 
 class ContextResult(BaseModel):

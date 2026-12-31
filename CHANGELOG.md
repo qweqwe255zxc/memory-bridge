@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased · 0.4.0
+
+- Add compact project context and focused topic lookup to CLI and MCP.
+  The compact budget includes citations, source relationships and Git hints.
+- Index Obsidian links and shared topics, tags, files and commits in SQLite.
+  Existing indexes gain links on the next sync and retain unchanged embeddings.
+- Keep other projects out of the brief unless the caller requests linked
+  evidence across projects. Add a reproducible demo with synthetic notes.
+- Filter weak semantic results before ranking and require literal matches for
+  versions and standalone identifiers. Topic lookups can report no match.
+- Warn on old project checkpoints and prefer compact resumes in Codex.
+- Report isolated notes, ambiguous links and duplicate bodies in `memory doctor`.
+- Repair graph links after a pre-graph client refreshes a note. Keep the
+  selected session consistent across resumes, including when a newer copy
+  exists outside the project folder. Preserve exact matches in short excerpts.
+
 ## 0.3.1 · 2026-12-29
 
 - Match complete project names and IDs in search. Handle equivalent Unicode

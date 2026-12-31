@@ -1,6 +1,7 @@
 ---
 id: example-local-storage
 type: decision
+project: Example
 title: Catalog storage
 created: '2026-11-16T12:00:00+00:00'
 updated: '2026-11-16T12:00:00+00:00'

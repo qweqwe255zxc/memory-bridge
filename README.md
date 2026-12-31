@@ -71,6 +71,36 @@ PASS   2 MCP processes   /   1 note   /   no changes on read
 
 The demo deletes its temporary vault on exit. Use the steps below for persistent memory.
 
+## Compact project context (v0.4.0 in development)
+
+Try a short resume or a focused question on the sample vault in this checkout.
+
+```sh
+uv run --locked memory --config examples/memory-bridge.example.toml project context Example --compact
+uv run --locked memory --config examples/memory-bridge.example.toml project context Example --topic SQLite
+uv run --locked python scripts/graph_demo.py
+```
+
+The local SQLite graph follows Obsidian links and backlinks between project
+notes. It also connects shared topics, tags, files and saved commits. Set
+`project` in the note's YAML to group your own notes with saved sessions.
+The graph works without Git, a model or an Obsidian plugin.
+
+The default compact limit covers 2400 UTF-8 bytes of result text including
+citations and Git hints. A topic selects compact mode and skips live Git.
+Other projects require `--cross-project`. Omit all three options for the full
+handoff and history. See [compact project context](docs/CODEX_PROJECTS.md#compact-project-context).
+
+Codex starts with compact context when using the updated instructions.
+After 14 days the last saved session carries a freshness warning. Adjust
+`project_stale_days` in the configuration file to change that interval.
+A topic miss returns an empty source list with `no_match`. Weak semantic
+results are filtered before ranking. See [search settings](docs/ARCHITECTURE.md#search).
+
+Run `uv run --locked memory doctor` to see disconnected notes, ambiguous
+links and duplicate text in the `graph` section. These findings are advisory.
+The check leaves notes and existing index entries intact.
+
 ## Connect Codex manually with a preview
 
 Install the Codex CLI separately. Keep the source directory in place. The

@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 from ..i18n import translator
-from ..models import is_archived, project_key, updated_at
+from ..models import is_archived, project_key, session_order, updated_at
 from .store import ARCHIVES, INDEPENDENT, MSK, Store, check_day
 
 
@@ -306,11 +306,13 @@ class Personal(Store):
                     and active(r)
                     and r["status"] != "done"
                 ][:5]
-                result["warnings"] = sync_report.project_warnings(card["project_id"])
                 last = max(
                     (r for r in linked if r["type"] == "project-checkpoint" and not is_archived(r)),
-                    key=updated_at,
+                    key=lambda r: session_order(r["path"], updated_at(r)),
                     default=None,
+                )
+                result["warnings"] = sync_report.project_warnings(
+                    card["project_id"], last, self.index.settings.project_stale_days
                 )
                 if last:
                     result["checkpoint"] = brief(last, "updated project_summary")

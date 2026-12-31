@@ -349,3 +349,65 @@ def test_project_filter_matches_whole_names_and_respects_metadata(index):
     hits = index.search("SQLite", filters=SearchFilters(project=" APP ")).hits
     assert {h.path for h in hits} == {"Other.md", "02_Projects/App/notes.md", "Tagged.md"}
     assert not index.search("SQLite", filters=SearchFilters(project="Ap")).hits
+
+
+def test_weak_semantic_matches_do_not_win_by_default(settings):
+    write_note(settings.vault, "Food.md", "Soup", identity="food")
+    index = MemoryIndex(settings, FakeEmbedder())
+    miss = index.search("каталог")
+    assert miss.mode == "hybrid" and not miss.hits and not miss.warnings
+    assert not index.context("каталог").sources
+    assert "No relevant source" in index.context("каталог").markdown
+    assert index.search("Soup").hits[0].note_id == "food"
+    write_note(settings.vault)
+    assert [h.note_id for h in index.search("каталог").hits] == ["learning"]
+
+
+def test_semantic_floor_is_configurable_and_inclusive(settings):
+    class Fixed(FakeEmbedder):
+        def encode(self, texts, *, query=False):
+            return [[1.0, 0.0] if query else [0.8, 0.6] for _ in texts]
+
+    write_note(settings.vault)
+    for floor, match in [(0.8, True), (0.81, False)]:
+        index = MemoryIndex(settings.model_copy(update={"semantic_min_score": floor}), Fixed())
+        result = index.search("каталог")
+        assert bool(result.hits) == match and not result.warnings
+        assert index.search("SQLite").hits
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "semantic_min_score=-0.1",
+        "semantic_min_score=1.1",
+        "project_stale_days=0",
+        "project_stale_days=true",
+    ],
+)
+def test_invalid_retrieval_settings_fail_early(settings, tmp_path, setting):
+    config = tmp_path / "bridge.toml"
+    config.write_text('vault="vault"\n' + setting)
+    with pytest.raises(ValueError):
+        load_settings(config)
+
+
+def test_identifiers_and_versions_require_literal_evidence_even_with_strong_vector(settings):
+    index = MemoryIndex(settings, FakeEmbedder())
+    write_note(
+        settings.vault,
+        "Older.md",
+        "CSV контекст v0.4.10 build12345",
+        "aliases: [api_worker, Feature4747]\n",
+    )
+    for term in (
+        "zzqvnonexistent75391",
+        "!!!",
+        "build1234",
+        "missing_worker",
+        "Компактный граф контекста v0.4.1",
+        "0.4.0",
+    ):
+        assert not index.search(term).hits
+    for term in ("BUILD12345", "api_worker", "Feature4747", "граф v0.4.10", "0.4.10"):
+        assert index.search(term).hits[0].path == "Older.md"

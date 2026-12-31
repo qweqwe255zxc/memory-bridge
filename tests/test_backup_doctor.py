@@ -15,7 +15,7 @@ from memory_bridge.initialize import initialize_vault
 from memory_bridge.proposals import Proposals
 from memory_bridge.vault import VaultError
 
-from .conftest import write_note
+from .conftest import write_note, write_project_note
 
 
 def test_backup_restore_includes_private_attachments_and_state(index: MemoryIndex, tmp_path: Path):
@@ -264,3 +264,85 @@ def test_doctor_rejects_unrestorable_legacy_backup(index):
     report = doctor(index)
     assert not report["ok"]
     assert any("backup member path" in e for e in report["errors"])
+
+
+def test_doctor_isolation_counts_backlinks_and_skips_self_links_and_code(index):
+    root = index.settings.vault
+    write_note(root, "A.md", "Go [[B#Section|more]]", identity="a")
+    write_note(root, "B.md", "Inbound only", identity="b")
+    write_note(root, "C.md", "[[C]]\n`[[D]]`\n```\n[[Missing]]\n```", identity="c")
+    write_note(root, "D.md", "Alone", identity="d")
+    write_project_note(index, "Archived.md", "[[D]]", status="archived")
+    write_note(root, "Private/Secret.md", "[[D]]", identity="secret")
+    write_note(root, "Hidden.md", "[[D]]", "private: true\n", identity="hidden")
+    index.sync()
+    before = {p: p.read_bytes() for p in root.rglob("*.md")}
+    report = doctor(index)
+    assert report["ok"] and report["graph"]["isolated"] == ["C.md", "D.md"]
+    assert any("isolated" in w for w in report["warnings"])
+    assert "Missing" not in str(report) and "Hidden.md" not in str(report)
+    assert before == {p: p.read_bytes() for p in root.rglob("*.md")}
+
+
+def test_doctor_disambiguates_paths_and_aliases_on_disk_without_refresh(index):
+    root = index.settings.vault
+    write_note(root, "A/Plan.md", "A", "aliases: [Выбор]\n", "a")
+    write_note(root, "Home.md", "[[Plan]] [[выбор#A|Подробнее]] [[A/Plan]]", identity="home")
+    index.sync()
+    assert not doctor(index)["graph"]["ambiguous"]
+    new = write_note(root, "B/Plan.md", "B", "aliases: [ВЫБОР]\n", "b")
+    write_note(root, "B/Start.md", "[[./Plan.md]]", identity="start")
+    write_project_note(index, "C/Plan.md", "Private", sensitivity="secret")
+    report = doctor(index)
+    assert report["ok"] and not report["graph"]["isolated"]
+    assert report["graph"]["ambiguous"] == [
+        {"source": "Home.md", "link": link, "candidates": ["A/Plan.md", "B/Plan.md"]}
+        for link in ("Plan", "выбор#A")
+    ]
+    assert "C/Plan.md" not in str(report)
+    assert any("Index differs" in w for w in report["warnings"])
+    with index.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 2
+    new.unlink()
+    assert not doctor(index)["graph"]["ambiguous"]
+
+
+def test_doctor_duplicates_ignore_frontmatter_archived_and_empty_notes(index):
+    write_project_note(index, "One.md", "Текст\nДве строки", id="one")
+    two = write_project_note(index, "Two.md", "Текст\nДве строки", id="two")
+    two.write_bytes(two.read_bytes().replace(b"\n", b"\r\n"))
+    write_project_note(index, "Three.md", "Текст\nДве строки", status="outdated")
+    write_project_note(index, "Four.md", "Текст\nДве строки", memory_bridge="exclude")
+    for title in ("Empty", "Blank"):
+        write_project_note(index, f"{title}.md", "  ")
+    report = doctor(index)
+    assert report["ok"] and report["graph"]["duplicates"] == [["One.md", "Two.md"]]
+    assert any("duplicate note bodies" in w for w in report["warnings"])
+    two.write_text("New data")
+    assert not doctor(index)["graph"]["duplicates"]
+
+
+def test_doctor_isolation_includes_project_edges_and_scopes_shared_terms(index):
+    write_project_note(index, "Home.md", "Project", type="project")
+    write_project_note(index, "Task.md", "Check CSV", personal="task")
+    write_project_note(index, "Files.md", "See src/lib.py")
+    write_project_note(index, "Rule.md", "Configuration", files=["src/lib.py"])
+    write_project_note(index, "Other.md", "See src/lib.py elsewhere", project="Other")
+    write_project_note(index, "Chapter.md", "Lesson", topic="Синус")
+    write_project_note(index, "Issue.md", "Mistake", topic="синус")
+    graph = doctor(index)["graph"]
+    assert graph["isolated"] == ["Other.md"]
+
+
+def test_doctor_cli_reports_graph_findings_as_warnings(index, tmp_path):
+    import subprocess
+    import sys
+
+    write_note(index.settings.vault, "Single.md", "Stand-alone")
+    config = tmp_path / "demo.toml"
+    config.write_text('vault="vault"\ndata_dir="data"\n')
+    raw = subprocess.check_output(
+        [sys.executable, "-m", "memory_bridge.cli", "--config", str(config), "doctor"]
+    )
+    report = json.loads(raw)
+    assert report["ok"] and report["graph"]["isolated"] == ["Single.md"]

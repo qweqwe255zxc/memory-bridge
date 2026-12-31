@@ -20,6 +20,8 @@ class Settings(BaseModel):
     chunk_chars: int = Field(default=1200, ge=256, le=8000)
     max_note_bytes: int = Field(default=2_000_000, ge=1024, le=20_000_000)
     embeddings: Literal["none", "sentence-transformers", "ollama"] = "none"
+    semantic_min_score: float | None = Field(default=None, ge=0, le=1, strict=True)
+    project_stale_days: int = Field(default=14, ge=1, le=36500, strict=True)
     language: Literal["en", "ru"] = "en"
     personal_os: bool = False
     personal_writes: bool = False

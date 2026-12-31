@@ -297,3 +297,39 @@ def test_personal_context_matches_project_history_across_spelling_and_timezones(
     result = os_app.query("context", project="Мои\u0306")
     assert result["checkpoint"]["project_summary"] == "newer"
     assert result["checkpoint"]["path"] == projects.context("Мой")["path"]
+
+
+def test_project_card_relay_includes_stale_session_warning(os_app):
+    put(os_app, "project", "app", project="App", status="Active")
+    saved = Projects(os_app.index).save(
+        ProjectCheckpoint(project="App", summary="Prior state", source="test"), apply=True
+    )
+    path = os_app.vault.root / saved["path"]
+    path.write_text(
+        "".join(
+            "updated: '2000-01-01'\n" if line.startswith("updated:") else line
+            for line in path.read_text().splitlines(keepends=True)
+        )
+    )
+    context = os_app.query("context", project="App")
+    assert "2000-01-01" in context["warnings"][0]
+
+
+def test_newer_copy_outside_projects_cannot_replace_the_actual_session(os_app):
+    put(os_app, "project", "app", project="App", status="Active")
+    projects = Projects(os_app.index)
+    session = ProjectCheckpoint(project="App", summary="Approved", source="test")
+    current = projects.save(session, apply=True)
+    raw = (os_app.vault.root / current["path"]).read_text()
+    raw = re.sub(r"(?m)^updated: .*$", "updated: '2099-01-01'", raw)
+    raw = re.sub(r"(?m)^id: .*$", "id: imported-copy", raw)
+    (os_app.vault.root / "Copy.md").write_text(raw.replace("Approved", "Superseded"))
+
+    assert os_app.query("context", project="App")["checkpoint"]["path"] == current["path"]
+    assert projects.context("App")["path"] == current["path"]
+    brief = projects.context("App", compact=True)
+    assert brief["sources"][0]["citation"] == current["citation"]
+    assert brief["sources"][0]["state"] == "Approved"
+    assert not brief["warnings"]
+    assert projects.context("App", topic="Superseded")["sources"][0]["historical"]
+    assert "historical" not in projects.context("App", topic="Approved")["sources"][0]

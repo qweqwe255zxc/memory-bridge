@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -44,32 +45,37 @@ def strings(value: object) -> tuple[str, ...]:
     raise VaultError("tags and aliases must be a string or a list of strings")
 
 
+def markdown_lines(text: str, *, keepends: bool = False) -> Iterator[tuple[str, bool]]:
+    """Yield physical lines and whether they belong to a fenced code example."""
+    fence = None
+    for line in text.splitlines(keepends=keepends):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if marker:
+            if fence is None:
+                fence = marker[1]
+            elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
+                fence = None
+        yield line, marker is not None or fence is not None
+
+
 def chunk_markdown(text: str, offset: int, size: int) -> tuple[Chunk, ...]:
     chunks: list[Chunk] = []
     heading = ""
     block: list[str] = []
     start = offset + 1
     length = 0
-    fence: str | None = None
 
     def flush(end: int) -> None:
         if block and "".join(block).strip():
             chunks.append(Chunk(heading, "".join(block), start, end))
 
-    for number, line in enumerate(text.splitlines(keepends=True), offset + 1):
-        match = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        is_heading = fence is None and re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
-        if is_heading or (length >= size and fence is None):
+    for number, (line, fenced) in enumerate(markdown_lines(text, keepends=True), offset + 1):
+        is_heading = not fenced and re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if is_heading or (length >= size and not fenced):
             flush(number - 1)
             block, length, start = [], 0, number
         if is_heading:
             heading = is_heading.group(1)
-        if match:
-            marker = match.group(1)
-            if fence is None:
-                fence = marker
-            elif marker[0] == fence[0] and len(marker) >= len(fence):
-                fence = None
         # Long lines/fenced code are bounded too; line references may overlap.
         for piece_start in range(0, len(line), size):
             piece = line[piece_start : piece_start + size]

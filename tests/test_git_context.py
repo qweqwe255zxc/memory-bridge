@@ -258,6 +258,7 @@ def test_note_cannot_redirect_project_id_to_another_repository(projects, monkeyp
     file.write_text(file.read_text().replace("project: Other", "project: Demo"))
     monkeypatch.setattr("memory_bridge.git_context._git", lambda *_: pytest.fail("Git called"))
     assert "git" not in projects.context(saved["project_id"])
+    assert "git" not in projects.context(saved["project_id"], compact=True)
 
 
 def test_git_env_cannot_redirect_comparison(repo, tmp_path, monkeypatch):
@@ -283,3 +284,44 @@ def test_saved_clean_session_reports_only_relevant_working_files(projects, repo)
     info = projects.context("Demo")["git"]
     assert info["relation"] == "same" and info["current"]["unstaged"] == 1
     assert len(info["review"]) == 1 and info["review"][0]["files"] == ["app.py"]
+
+
+def test_compact_git_review_is_bounded_and_focus_never_probes_git(projects, repo, monkeypatch):
+    saved = projects.save(
+        checkpoint(next_steps=["Add CSV export"], decisions=["Keep app.py small"]), apply=True
+    )
+    (repo / "app.py").write_text("private code")
+    sha = commit(repo, "feat: implement CSV export")
+    (repo / "extra.py").write_text("untracked")
+    result = projects.context("Demo", compact=True)
+    info = result["git"]
+    assert info["relation"] == "ahead" and info["ahead"] == 1
+    assert info["current_dirty"] and not info["saved_dirty"]
+    decision, step = info["review"]
+    assert decision["files"] == ["app.py"] and step["commits"] == [sha[:12]]
+    note = projects.index.vault.root / saved["path"]
+    assert note.read_text().splitlines()[step["line"] - 1] == "- Add CSV export"
+    for hidden in ("private code", "extra.py", "feat: implement", sha, str(repo)):
+        assert hidden not in str(result)
+    small = projects.context("Demo", compact=True, token_budget=512)
+    assert small["truncated"] and small["sources"][0]["next"] == "- Add CSV export"
+    monkeypatch.setattr("memory_bridge.git_context._git", lambda *_: pytest.fail("Git called"))
+    focused = projects.context("Demo", topic="CSV")
+    assert "git" not in focused and "CSV" in focused["sources"][0]["text"]
+
+
+def test_git_hints_ignore_fenced_decision_examples_and_keep_line_numbers(projects, repo):
+    item = ProjectCheckpoint(
+        project="Demo",
+        summary="Sample\n```markdown\n## Decisions\n- Keep app.py\n```",
+        next_steps=["Review app.py"],
+        source="test",
+    )
+    saved = projects.save(item, apply=True)
+    (repo / "app.py").write_text("updated")
+    (full,) = projects.context("Demo")["git"]["review"]
+    (compact,) = projects.context("Demo", compact=True)["git"]["review"]
+    lines = (projects.index.vault.root / saved["path"]).read_text().splitlines()
+    assert full["section"] == "next_steps"
+    assert full["citation"].endswith(f":L{compact['line']}")
+    assert lines[compact["line"] - 1] == "- Review app.py"

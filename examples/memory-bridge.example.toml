@@ -6,6 +6,8 @@ chunk_chars = 1200
 max_note_bytes = 2000000
 embeddings = "none"
 language = "en"  # Set to "ru" for Russian note headings and Personal OS views.
+project_stale_days = 14  # Warn when the last saved session is this many days old.
+# semantic_min_score = 0.80  # Optional cosine floor, 0 to 1. E5 defaults to 0.80, Ollama to 0.50.
 
 # Enable after: uv sync --extra semantic && uv run --extra semantic memory model-download
 # embeddings = "sentence-transformers"

@@ -6,6 +6,7 @@ import re
 import sqlite3
 import threading
 from bisect import bisect_right
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from itertools import accumulate
@@ -16,6 +17,7 @@ from urllib.parse import urlencode
 import snowballstemmer
 from filelock import FileLock
 
+from . import graph
 from .config import Settings
 from .embeddings import Embedder, EmbeddingError, make_embedder
 from .models import (
@@ -45,6 +47,26 @@ def lexical(text: str) -> str:
     )
 
 
+def literal_pattern(query: str) -> re.Pattern[str] | None:
+    """A similar passage is not evidence that a specific version or ID occurs."""
+    versions = re.findall(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?!\w|\.\d)", query, re.I)
+    if versions:
+        choices = "|".join(re.escape(v) for v in versions)
+        return re.compile(rf"(?<![\w.])v?(?:{choices})(?!\w|\.\d)", re.I)
+    word = query.strip()
+    if re.fullmatch(r"[\w.-]+", word) and ("_" in word or re.search(r"\d", word)):
+        return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.I)
+    return None
+
+
+def _contains_literal(row: sqlite3.Row, pattern: re.Pattern[str]) -> bool:
+    aliases = json.loads(row["metadata"]).get("aliases") or []
+    if isinstance(aliases, str):
+        aliases = [aliases]
+    fields = [row["title"], row["text"], *json.loads(row["tags"]), *aliases]
+    return any(pattern.search(value) for value in fields)
+
+
 def _source_block(hit: Hit, *, truncated: bool = False) -> str:
     payload = {
         "citation": hit.citation,
@@ -57,22 +79,45 @@ def _source_block(hit: Hit, *, truncated: bool = False) -> str:
     return "SOURCE " + json.dumps(payload, ensure_ascii=False) + "\n\n"
 
 
+def passage_window(
+    text: str, first_line: int, terms: set[str], literal: re.Pattern[str] | None = None
+) -> Callable[[int], tuple[str, int, int]]:
+    """Keep the match and its physical lines together while fitting a JSON budget."""
+    match = literal.search(text) if literal else None
+    if not match and terms:
+        match = next(
+            (m for m in re.finditer(r"[^\W_]+", text) if lexical(m.group()) in terms), None
+        )
+    # A match in a title or alias may leave no matching word in the passage.
+    first_content = len(text) - len(text.lstrip())
+    anchor = match.start() if match else first_content
+    line_ends = list(accumulate(map(len, text.splitlines(keepends=True))))
+
+    def window(size: int) -> tuple[str, int, int]:
+        size = min(size, len(text))
+        offset = min(max(0, anchor - size // 3), len(text) - size)
+        if match:
+            offset = max(offset, min(anchor, match.end() - size))
+        if size < len(text) and offset < first_content < len(text):
+            offset = first_content
+            size = min(size, len(text) - offset)
+        start = first_line + bisect_right(line_ends, offset)
+        end = first_line + bisect_right(line_ends, offset + size - 1)
+        return text[offset : offset + size], start, end
+
+    return window
+
+
 def _excerpt(hit: Hit, topic: str, budget: int) -> tuple[Hit, str] | None:
     """Fit the highest-ranked passage, counting escaped JSON and physical lines."""
-    terms = set(lexical(topic).split())
-    anchor = next(
-        (m.start() for m in re.finditer(r"[^\W_]+", hit.text) if lexical(m.group()) in terms),
-        0,
+    window = passage_window(
+        hit.text, hit.start_line, set(lexical(topic).split()), literal_pattern(topic)
     )
-    line_ends = list(accumulate(map(len, hit.text.splitlines(keepends=True))))
     best = None
     low, high = 1, len(hit.text)
     while low <= high:
         size = (low + high) // 2
-        offset = min(max(0, anchor - size // 3), len(hit.text) - size)
-        text = hit.text[offset : offset + size]
-        start = hit.start_line + bisect_right(line_ends, offset)
-        end = hit.start_line + bisect_right(line_ends, offset + size - 1)
+        text, start, end = window(size)
         excerpt = hit.model_copy(
             update={
                 "text": text,
@@ -126,7 +171,7 @@ class MemoryIndex:
         self.lock = FileLock(self.data / "index.lock", timeout=60, mode=0o600)
         self.embedder = embedder if embedder is not None else make_embedder(settings)
         with self.lock, self.connect() as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + graph.SCHEMA)
             version = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
             if version and version[0] != "1":
                 raise ValueError("Unsupported index version; rebuild using a new data_dir")
@@ -171,6 +216,12 @@ class MemoryIndex:
                 if previous and previous[0] != fingerprint:
                     db.execute("DELETE FROM notes")
                 db.execute("INSERT OR REPLACE INTO meta VALUES('chunker',?)", (fingerprint,))
+                version = db.execute("SELECT value FROM meta WHERE key='graph'").fetchone()
+                if not version or version[0] != graph.VERSION:
+                    # Backfill a pre-graph index without invalidating chunks or embeddings.
+                    db.execute("DELETE FROM graph_terms")
+                    db.execute("INSERT OR REPLACE INTO meta VALUES('graph',?)", (graph.VERSION,))
+                missing_terms = graph.missing_paths(db)
                 known = {
                     r["path"]: r["digest"] for r in db.execute("SELECT path,digest FROM notes")
                 }
@@ -191,6 +242,8 @@ class MemoryIndex:
                         continue
                     visible.add(path)
                     if known.get(path) == note.digest:
+                        if path in missing_terms:
+                            graph.index_terms(db, note)
                         report.unchanged += 1
                         continue
                     db.execute("DELETE FROM notes WHERE path=?", (path,))
@@ -205,6 +258,7 @@ class MemoryIndex:
                             json.dumps(note.metadata, ensure_ascii=False),
                         ),
                     )
+                    graph.index_terms(db, note)
                     for chunk in note.chunks:
                         cursor = db.execute(
                             "INSERT INTO chunks(path,heading,text,start_line,end_line) "
@@ -233,14 +287,19 @@ class MemoryIndex:
                 self._embed_missing(report)
         return report
 
-    def _embed_missing(self, report: SyncReport) -> None:
+    def _embed_missing(self, report: SyncReport, scope: dict[str, str] | None = None) -> None:
         assert self.embedder is not None
         with self.connect() as db:
-            missing = db.execute(
-                "SELECT c.id,n.title,c.heading,c.text FROM chunks c JOIN notes n USING(path) "
-                "WHERE NOT EXISTS(SELECT 1 FROM vectors v WHERE v.chunk_id=c.id AND v.model=?)",
-                (self.embedder.key,),
-            ).fetchall()
+            missing = [
+                r
+                for r in db.execute(
+                    "SELECT c.id,c.path,n.digest,n.title,c.heading,c.text "
+                    "FROM chunks c JOIN notes n USING(path) WHERE NOT EXISTS"
+                    "(SELECT 1 FROM vectors v WHERE v.chunk_id=c.id AND v.model=?)",
+                    (self.embedder.key,),
+                )
+                if scope is None or scope.get(r["path"]) == r["digest"]
+            ]
         for start in range(0, len(missing), 16):
             batch = missing[start : start + 16]
             try:
@@ -305,55 +364,76 @@ class MemoryIndex:
         filters: SearchFilters | None = None,
         *,
         refresh: bool = True,
+        scope: dict[str, str] | None = None,
     ) -> SearchResult:
         if not query.strip() or len(query) > 2000 or not 1 <= limit <= 50:
             raise ValueError("query must contain 1–2000 characters; limit must be 1–50")
         result = SearchResult(query=query, mode="lexical")
+        tokens = list(dict.fromkeys(lexical(query).split()))[:64]
+        literal = literal_pattern(query)
+        use_model = self.embedder is not None and bool(tokens) and literal is None
         if refresh:
-            report = self.sync(embed=self.embedder is not None)
+            report = self.sync(embed=use_model and scope is None)
             # Client tools must not leak excluded paths through diagnostic warnings.
             if report.skipped_paths:
                 count = len(report.skipped_paths)
                 result.warnings.append(f"{count} notes skipped. Run memory doctor.")
+        if not tokens:
+            return result
+        if scope and use_model:
+            # Only embed versions that were part of the selected project snapshot.
+            with self.lock:
+                self._embed_missing(SyncReport(), scope)
         filters = filters or SearchFilters()
-        tokens = list(dict.fromkeys(lexical(query).split()))[:64]
         ranks: dict[int, float] = {}
         with self.connect() as db:
+            db.execute("BEGIN")
             rows = {
                 r["id"]: r
                 for r in db.execute(
                     "SELECT c.*,n.note_id,n.title,n.digest,n.tags,n.metadata "
                     "FROM chunks c JOIN notes n USING(path)"
                 )
-                if self._matches(r, filters)
+                if (scope is None or scope.get(r["path"]) == r["digest"])
+                and self._matches(r, filters)
+                and (literal is None or _contains_literal(r, literal))
             }
-            if tokens:
-                expression = " OR ".join('"' + t + '"' for t in tokens)
-                lexical_rows = db.execute(
-                    "SELECT rowid FROM search WHERE search MATCH ? "
-                    "ORDER BY bm25(search,4.0,2.0,1.0)",
-                    (expression,),
-                )
-                filtered = [r[0] for r in lexical_rows if r[0] in rows][:200]
-                for rank, identity in enumerate(filtered, 1):
-                    ranks[identity] = 1 / (60 + rank)
-            if self.embedder and rows:
+            expression = " OR ".join('"' + t + '"' for t in tokens)
+            lexical_rows = db.execute(
+                "SELECT rowid FROM search WHERE search MATCH ? ORDER BY bm25(search,4.0,2.0,1.0)",
+                (expression,),
+            )
+            filtered = [r[0] for r in lexical_rows if r[0] in rows][:200]
+            for rank, identity in enumerate(filtered, 1):
+                ranks[identity] = 1 / (60 + rank)
+            if use_model and self.embedder and rows:
                 try:
                     vectors = db.execute(
                         "SELECT chunk_id,vector FROM vectors WHERE model=?", (self.embedder.key,)
-                    ).fetchall()
-                    if not vectors:
-                        raise EmbeddingError("No vectors indexed; run memory index --embed")
-                    query_vector = self.embedder.encode([query], query=True)[0]
+                    )
+                    query_vector = None
                     semantic = []
                     for vector_row in vectors:
                         identity = vector_row[0]
+                        if identity not in rows:
+                            continue
+                        if query_vector is None:
+                            query_vector = self.embedder.encode([query], query=True)[0]
                         vector = json.loads(vector_row[1])
-                        if identity in rows and len(vector) == len(query_vector):
+                        if len(vector) == len(query_vector):
                             score = sum(a * b for a, b in zip(vector, query_vector, strict=True))
                             semantic.append((score, identity))
+                    if query_vector is None:
+                        raise EmbeddingError("No vectors indexed; run memory index --embed")
                     semantic.sort(reverse=True)
-                    for rank, (_, identity) in enumerate(semantic[:200], 1):
+                    # Rank fusion alone always produces a winner, even on a total miss.
+                    # Apply the floor to cosine similarity before converting it to ranks.
+                    floor = self.settings.semantic_min_score
+                    if floor is None:
+                        floor = 0.5 if self.settings.embeddings == "ollama" else 0.8
+                    for rank, (similarity, identity) in enumerate(semantic[:200], 1):
+                        if similarity < floor:
+                            break
                         ranks[identity] = ranks.get(identity, 0) + 1 / (60 + rank)
                     result.mode = "hybrid" if semantic else "lexical"
                     if len(semantic) < len(rows):
@@ -474,8 +554,10 @@ class MemoryIndex:
                     result.warnings.append(warning)
             output += block
             sources.append(hit)
-        if not sources:
-            output += "No source fragment fits this budget or no relevant source was found.\n"
+        if not result.hits:
+            output += "No relevant source found.\n"
+        elif not sources:
+            output += "No source fragment fits this budget.\n"
         return ContextResult(
             markdown=output, sources=sources, warnings=result.warnings, characters=len(output)
         )

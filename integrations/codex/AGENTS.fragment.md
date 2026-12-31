@@ -6,6 +6,8 @@ important chat, resume a named project, or list remembered projects, use the
 At the start of substantial work on a known project, load its relevant saved
 context using the workspace/project identity; do not load all project histories
 into ordinary unrelated conversations.
+Start with `memory_project_context(compact=true)` when supported. Use a topic
+for focused questions. Include other projects only if the user asks for them.
 Save only on an explicit request; ordinary conversations are not automatically
 recorded. Keep project names separate and distinguish completed work, decisions,
 next steps and unconfirmed ideas. When resuming, read the project's latest saved

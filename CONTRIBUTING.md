@@ -8,6 +8,7 @@ uv run --locked ruff check src tests scripts integrations
 uv run --locked pytest -q
 uv run --locked python scripts/smoke.py
 uv run --locked python scripts/demo.py
+uv run --locked python scripts/graph_demo.py
 uv build
 ```
 

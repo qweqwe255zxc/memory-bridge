@@ -20,6 +20,12 @@ Use separate vaults and data folders for different trust boundaries.
 
 ## What leaves the vault
 
+Compact context can include linked notes, including notes outside
+`02_Projects` assigned to the selected project. Enabling `cross_project`
+also allows excerpts from other projects through links and shared topics.
+The client must request this only with the user's consent. The local link
+index lives alongside the search index and can contain sensitive terms.
+
 Local Git comparisons are off by default. Register only trusted directories.
 Detection checks the worktree root using `git rev-parse`. The client must
 ask the user before answering a Git offer. Use proposal mode if you want

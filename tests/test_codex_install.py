@@ -47,7 +47,12 @@ def test_codex_install_preserves_existing_settings_and_is_idempotent(tmp_path: P
     module.install(home, sys.executable, connection, apply=True, codex_home=codex)
     assert instructions.read_text().count(module.MARKER_START) == 1
     assert config.read_text().count("[mcp_servers.memory-bridge]") == 1
-    assert (home / ".agents/skills/memory-bridge/SKILL.md").is_file()
+    skill = (home / ".agents/skills/memory-bridge/SKILL.md").read_text()
+    assert 'memory_project_context(project="X", compact=true)' in skill
+    assert 'memory_project_context(project="X", topic=' in skill
+    assert 'project context "Project name" --compact' in skill
+    assert "no_match" in skill and "warnings" in skill
+    assert "memory_project_context(compact=true)" in instructions.read_text()
 
 
 def test_codex_install_preview_does_not_write(tmp_path: Path):
@@ -70,6 +75,9 @@ def test_codex_install_refuses_other_server(tmp_path: Path):
 
 
 def test_skill_cli_fallback_binds_to_its_vault(settings, tmp_path: Path):
+    from memory_bridge.index import MemoryIndex
+    from memory_bridge.projects import ProjectCheckpoint, Projects
+
     root = Path(__file__).parents[1]
     config = tmp_path / "bridge.toml"
     config.write_text(
@@ -100,6 +108,16 @@ def test_skill_cli_fallback_binds_to_its_vault(settings, tmp_path: Path):
         check=True,
     )
     assert json.loads(result.stdout) == []
+    projects = Projects(MemoryIndex(settings))
+    saved = projects.save(
+        ProjectCheckpoint(project="Demo", summary="Catalog", source="test"), apply=True
+    )
+    command = [sys.executable, str(runner), "project", "context", "Demo"]
+    compact = json.loads(subprocess.check_output([*command, "--compact"], env=env))
+    assert "history" not in compact and "markdown" not in compact
+    assert compact["sources"][0]["citation"] == saved["citation"]
+    focused = json.loads(subprocess.check_output([*command, "--topic", "absent"], env=env))
+    assert focused["no_match"] and focused["sources"] == []
 
 
 def test_missing_executable_stops_before_registration(tmp_path, monkeypatch):

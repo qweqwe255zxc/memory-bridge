@@ -459,3 +459,55 @@ def test_unicode_project_history_includes_preexisting_variants(index):
         context = projects.context(name)
         assert context["latest_note_id"] == b["note_id"]
         assert context["history"][0]["note_id"] == a["note_id"]
+
+
+def test_checkpoint_age_threshold_is_elapsed_time_in_utc():
+    from datetime import UTC, datetime
+
+    from memory_bridge.models import SyncReport
+
+    now = datetime(2026, 12, 31, 12, tzinfo=UTC)
+    report = SyncReport()
+
+    def warnings(stamp, kind="project-checkpoint"):
+        return report.project_warnings("demo", {"type": kind, "updated": stamp}, 14, now=now)
+
+    assert not warnings("2026-12-17T15:00:01+03:00")
+    assert "14 days" in warnings("2026-12-17T15:00:00+03:00")[0]
+    assert "2026-12-17" in warnings("2026-12-17T12:00:00Z")[0]
+    assert "unknown" in warnings("invalid")[0]
+    assert "future" in warnings("2027-01-02")[0]
+    assert not warnings("2020-01-01", "project-registration")
+    assert not warnings("2020-01-01", "project")
+    assert not report.project_warnings("demo", None, 14, now=now)
+
+
+def test_stale_session_warnings_on_resume_topic_and_list(settings):
+    from datetime import UTC, datetime, timedelta
+
+    index = MemoryIndex(settings)
+    projects = Projects(index)
+    old = projects.save(checkpoint(), apply=True)
+    path = settings.vault / old["path"]
+    stamp = (datetime.now(UTC) - timedelta(days=20)).isoformat()
+    path.write_text(
+        "".join(
+            f"updated: '{stamp}'\n" if line.startswith("updated:") else line
+            for line in path.read_text().splitlines(keepends=True)
+        )
+    )
+    projects.save(checkpoint().model_copy(update={"kind": "registration"}), apply=True)
+    full = projects.context("Library")
+    warning = full["warnings"][0]
+    assert "20 days" in warning and warning in full["markdown"]
+    assert projects.list()[0]["warnings"] == [warning]
+    for params in ({"compact": True}, {"topic": "SQLite"}):
+        result = projects.context("Library", token_budget=512, **params)
+        assert result["warnings"] == [warning] and result["sources"]
+        assert len(json.dumps(result, ensure_ascii=False, indent=2).encode()) + 1 <= 512
+    assert not Projects(
+        MemoryIndex(settings.model_copy(update={"project_stale_days": 21}))
+    ).context("Library")["warnings"]
+    projects.save(checkpoint(summary="Newer"), apply=True)
+    assert not projects.context("Library", compact=True)["warnings"]
+    assert not projects.list()[0]["warnings"]

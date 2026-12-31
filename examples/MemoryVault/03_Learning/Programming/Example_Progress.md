@@ -1,6 +1,7 @@
 ---
 id: example-catalog-progress
 type: learning-progress
+project: Example
 title: Catalog export
 created: '2026-11-16T12:00:00+00:00'
 updated: '2026-11-16T12:00:00+00:00'

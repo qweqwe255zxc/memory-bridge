@@ -79,10 +79,62 @@ the selected project folder could not be read, check `warnings` before using
 the returned session. It may be older than the unreadable file. Run
 `memory doctor` locally for file names and details.
 
+The project list and both handoff modes warn when the latest active session
+is at least `project_stale_days` old (14 by default). The warning includes
+the UTC date and age in complete days. Undated sessions and dates more than
+a day into the future also raise warnings. A later registration leaves the
+age of the actual session unchanged. Check current evidence before resuming.
+
 Use the returned `citation` verbatim. Line numbers start at the beginning
 of the file, including YAML. In `memory_get`, the first line of `text`
 corresponds to `body_start_line`. The citation covers the whole body even
 when the context excerpt is truncated.
+
+## Compact project context
+
+Start with one call for the question at hand. These examples use the same
+read tool and work in read-only mode.
+
+| Question | MCP arguments for `memory_project_context` |
+| --- | --- |
+| Where did we stop? | `{"project":"Library","compact":true}` |
+| Which delimiter did we choose? | `{"project":"Library","topic":"CSV delimiter"}` |
+| Did another linked project use it? | `{"project":"Library","topic":"CSV delimiter","cross_project":true}` |
+| Which commits came after the last save? | `{"project":"Library"}` |
+
+```sh
+memory project context Library --compact
+memory project context Library --topic CSV --token-budget 1600
+memory project context Library --topic CSV --cross-project
+```
+
+The installed Codex instructions prefer a compact call. Omitting all options
+still returns a full handoff for existing clients. If a topic returns
+`no_match: true`, report the lack of evidence and check `warnings`.
+In the compact result, read `sources` in order. The first handoff can include
+`state`, `next`, `blockers`, `decisions`, `completed`, `goal` and `unconfirmed`.
+Each linked source names a relationship in `via`. Its `from` points to a source
+number starting at 1. Quote the exact `citation` for each fact you use. To
+check an excerpt, give the path before the final `:L` to `memory_get`.
+
+For example, set `project: Library` in the YAML of `Format.md` and mention
+`[[Format]]` in the checkpoint. A brief can include the rule from that note
+even if the question only matches the checkpoint. A related source from
+another project includes its own `project`. Only request these connections
+when the user asks for them. A related decision may apply to a different case.
+
+The topic option searches within the project, including prior sessions marked
+`historical: true`. It skips live Git. An ordinary compact resume omits earlier
+sessions. If configured, Git adds the relation, counts, dirty flags and up to
+two review hints. Each hint refers to a physical line of the first source
+and may include short commit IDs and file names. Verify these against the
+repository before treating a task as complete.
+
+Compact mode defaults to 2400 UTF-8 bytes for the serialized result, including
+source paths and Git. Set `token_budget` between 512 and 16000. Check
+`warnings` and `truncated` before relying on completeness. A very small budget
+may require a shorter query result or a larger limit to fit a citation.
+For a reproducible comparison, run `uv run --locked python scripts/graph_demo.py`.
 
 ## Local Git comparison
 
@@ -133,7 +185,7 @@ Registrations do not save snapshots. A failed Git read adds a warning and
 leaves the ordinary handoff available.
 
 Run `memory project context Library` or call `memory_project_context`.
-The optional top-level `git` field sits outside the Markdown byte budget.
+In full mode the optional top-level `git` field sits outside the Markdown byte budget.
 
 | Field | Interpretation |
 | --- | --- |

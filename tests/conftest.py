@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from memory_bridge.config import Settings
 from memory_bridge.index import MemoryIndex
@@ -37,4 +38,12 @@ def write_note(
         f"status: active\nsensitivity: personal\n{extra}---\n\n# Learning\n\n{text}\n",
         encoding="utf-8",
     )
+    return target
+
+
+def write_project_note(index, path, text, project="Demo", **meta):
+    target = index.settings.vault / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    metadata = yaml.safe_dump({"project": project, **meta}, allow_unicode=True)
+    target.write_text(f"---\n{metadata}---\n{text}\n", encoding="utf-8")
     return target

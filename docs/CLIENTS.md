@@ -34,12 +34,17 @@ before granting write permissions.
 | `memory_get(note_id)` | Read a note by ID or relative path |
 | `memory_context(topic, token_budget)` | Build a short context with citations |
 | `memory_list_projects()` | List projects and session counts |
-| `memory_project_context(project, token_budget)` | Resume a named project |
+| `memory_project_context(project, token_budget, compact, topic, cross_project)` | Resume a project or follow related sources |
 | `memory_save_project(checkpoint)` | Save or propose a handoff on request |
 | `memory_recent(limit)` | Find recent entries by frontmatter dates |
 | `memory_conflicts()` | Review possible conflicts in pending proposals |
 | `memory_propose(text, source)` | Stage a new note |
 | `memory_update(note_id, changes, source)` | Stage an edit |
+
+For [compact project context](CODEX_PROJECTS.md#compact-project-context),
+pass `compact=true` or specify a `topic`. Use cross-project links only at
+the user's request. Clients should consume one representation of the tool
+result (structured content or text) to avoid repeating source text.
 
 For an update, pass a source and changes such as
 `{"append":"Added CSV export to the catalog."}`. Other supported fields

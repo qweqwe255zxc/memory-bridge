@@ -6,6 +6,44 @@ the locked semantic extra in a separate environment, set
 `MEMORY_BRIDGE_TEST_MODEL` to an existing local model and enable
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
 
+## Local pre-release audit for v0.4.0
+
+The development checkout passed 232 tests with offline multilingual E5.
+A clean installation from the locked dependencies passed 230 tests and
+skipped the two E5 checks. Starlette issued a deprecation warning about
+its test client using httpx. Ruff, CLI and stdio smoke checks, both demos,
+backup and restore, and the sample vault diagnostics passed.
+
+The wheel and source distribution were built and inspected locally. A
+temporary vault was indexed using the v0.3.1 tag and then read using the
+development wheel. After v0.3.1 reindexed a changed link, the next compact
+lookup recovered the new target. The test used the pre-release checkout
+with the package version still at 0.3.1.
+
+## Compact context measurement (development)
+
+Run `uv run --locked python scripts/graph_demo.py` for a disposable Markdown
+vault and a read-only stdio client. It checks the decision, next step and
+linked CSV rule and example. It reports byte counts without a model.
+For optional token counts, run the script with `--tokens` in an environment
+with tiktoken installed. The first run may download the public tokenizer.
+The bridge itself has no tokenizer dependency.
+
+One run with tiktoken 0.14.0 and `o200k_base` measured the following text
+returned by MCP. IDs and timestamps vary between runs.
+
+| Synthetic request | Full | Compact |
+| --- | ---: | ---: |
+| Resume a one-session project | 448 | 136 |
+| Resume a project with six sessions | 1089 | 300 |
+| Read the CSV rule and example | 1436 | 264 |
+
+The last row compares a full handoff plus two `memory_get` results with one
+topic result containing all three sources. These counts exclude tool schemas,
+requests, client wrappers, duplicated representations and generated answers.
+They do not estimate the cost of a whole chat. Extra links can make a short
+handoff longer.
+
 ## Local release checks for v0.3.1
 
 On macOS arm64 with Python 3.12.13 and uv 0.12.1, a clean copy passed
