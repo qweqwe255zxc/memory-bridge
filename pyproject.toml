@@ -28,7 +28,7 @@ Issues = "https://github.com/qweqwe255zxc/memory-bridge/issues"
 Changelog = "https://github.com/qweqwe255zxc/memory-bridge/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-dev = ["pytest>=8.3,<10", "ruff>=0.11,<1"]
+dev = ["httpx2>=2,<3", "pytest>=8.3,<10", "ruff>=0.11,<1"]
 
 [project.optional-dependencies]
 semantic = ["sentence-transformers>=5,<6"]
