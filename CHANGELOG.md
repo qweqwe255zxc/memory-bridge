@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 · 2027-01-02
+
+- Keep headings inside unconfirmed ideas out of decisions and Git review
+  hints. Show approved additions in `updates`, newest first, on compact resumes.
+- Reuse unambiguous custom project IDs when saving. Group plain notes in
+  a registered project folder with their owner in the project list.
+- Let nonempty notes supply context when a project card is empty. Ignore
+  headings in fenced code when resolving links and repair stale indexed titles.
+- Check versions and identifiers across chunk boundaries. Give exact YAML
+  topics priority over partial text matches.
+- Use Node.js 24 actions in CI and include httpx2 in the test environment.
+
 ## 0.4.0 · 2027-01-01
 
 - Add compact project context and focused topic lookup to CLI and MCP.

@@ -6,7 +6,21 @@ the locked semantic extra in a separate environment, set
 `MEMORY_BRIDGE_TEST_MODEL` to an existing local model and enable
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
 
-## Local release checks for v0.4.0
+## Local release checks for v0.4.1
+
+On macOS arm64 with Python 3.12.13 and uv 0.12.1, 261 tests passed with
+offline multilingual E5. A clean installation passed 259 tests and skipped
+the two model tests. Both runs treated Python warnings as errors. Ruff,
+the CLI and stdio checks, backup and restore, and both demos passed.
+
+The upgrade check used temporary vaults written by v0.3.1 and v0.4.0.
+Each contained six notes. Sync corrected one title taken from fenced code
+and reused the other five index entries. The checks covered approved
+additions, unconfirmed ideas, a duplicate save after a language switch
+and a link updated by the older client. Reading and repeating the save
+left the Markdown files byte-for-byte unchanged.
+
+## Earlier release checks for v0.4.0
 
 On macOS arm64 with Python 3.12.13 and uv 0.12.1, the checkout passed
 232 tests with offline multilingual E5.

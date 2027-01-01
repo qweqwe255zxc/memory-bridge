@@ -3,7 +3,7 @@
 [![Checks](https://github.com/qweqwe255zxc/memory-bridge/actions/workflows/checks.yml/badge.svg)](https://github.com/qweqwe255zxc/memory-bridge/actions/workflows/checks.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-31564b)](LICENSE)
 
-[Download v0.4.0](https://github.com/qweqwe255zxc/memory-bridge/releases/tag/v0.4.0) · [Русская версия](README.ru.md) · [Verification](docs/VERIFICATION.md) · [Data access](SECURITY.md)
+[Download v0.4.1](https://github.com/qweqwe255zxc/memory-bridge/releases/tag/v0.4.1) · [Русская версия](README.ru.md) · [Verification](docs/VERIFICATION.md) · [Data access](SECURITY.md)
 
 Save a decision in one Codex chat and pick up the same project in another.
 The handoff is an ordinary Markdown file you can open in Obsidian or any text editor.
@@ -20,7 +20,7 @@ A live chat needs an authenticated Codex client.
 
 ## Get the source
 
-Download the [source kit](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.4.0/Memory-Bridge-source.zip)
+Download the [source kit](https://github.com/qweqwe255zxc/memory-bridge/releases/download/v0.4.1/Memory-Bridge-source.zip)
 or clone the repository.
 
 ```sh
@@ -71,7 +71,7 @@ PASS   2 MCP processes   /   1 note   /   no changes on read
 
 The demo deletes its temporary vault on exit. Use the steps below for persistent memory.
 
-## Compact project context (v0.4.0)
+## Compact project context
 
 Try a short resume or a focused question on the sample vault in this checkout.
 
@@ -90,6 +90,9 @@ The default compact limit covers 2400 UTF-8 bytes of result text including
 citations and Git hints. A topic selects compact mode and skips live Git.
 Other projects require `--cross-project`. Omit all three options for the full
 handoff and history. See [compact project context](docs/CODEX_PROJECTS.md#compact-project-context).
+
+Read `updates` first for approved additions to the saved state. They appear
+newest first. A heading inside an unconfirmed idea stays with that idea.
 
 Codex starts with compact context when using the updated instructions.
 After 14 days the last saved session carries a freshness warning. Adjust
