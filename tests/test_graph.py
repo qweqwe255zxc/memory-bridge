@@ -8,9 +8,11 @@ import sys
 import anyio
 import pytest
 
+from memory_bridge.diagnostics import doctor
 from memory_bridge.embeddings import EmbeddingError
 from memory_bridge.index import MemoryIndex
 from memory_bridge.projects import ProjectCheckpoint, Projects, project_identity
+from memory_bridge.proposals import Changes, Proposals
 from memory_bridge.vault import VaultError
 
 from .conftest import write_project_note as write
@@ -472,7 +474,6 @@ def test_codex_compact_resume_and_no_match_over_mcp(index, tmp_path):
 
 def test_recover_terms_after_older_client_sync_without_reembedding(settings, monkeypatch):
     from memory_bridge import graph
-    from memory_bridge.diagnostics import doctor
 
     index = MemoryIndex(settings, FakeEmbedder())
     write(index, "Home.md", "CSV [[Previous]]", type="project")
@@ -554,3 +555,155 @@ def test_code_in_summary_cannot_create_decisions(settings, language, fence, head
     assert source["state"] == summary
     assert source["decisions"] == "- Use SQLite"
     assert source["next"] == "- Test CSV"
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_approved_updates_visible_on_compact_resume(settings, language):
+    index = MemoryIndex(settings.model_copy(update={"language": language}))
+    item = save(index, "Use SQLite", next_steps=["Test CSV"])
+    state = Proposals(index)
+    for update in ("Use PostgreSQL instead", "Migration complete"):
+        proposal = state.update(item["note_id"], Changes(append=update), "local:test")
+        assert update not in str(brief(index))
+        state.approve(proposal["id"])
+    assert "PostgreSQL" in Projects(index).context("Demo")["markdown"]
+    result = brief(index)
+    source = result["sources"][0]
+    assert source["state"] == "Use SQLite"
+    assert "Use PostgreSQL instead" in source["updates"]
+    assert source["updates"].index("Migration complete") < source["updates"].index("PostgreSQL")
+    assert source["next"] == "- Test CSV"
+    assert source["citation"] == index.get(item["note_id"])["citation"]
+    assert not result["truncated"]
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+@pytest.mark.parametrize("heading", ["Decisions", "Принятые решения"])
+def test_nested_heading_does_not_promote_an_idea(settings, language, heading):
+    index = MemoryIndex(settings.model_copy(update={"language": language}))
+    idea = f"Draft excerpt\n## {heading}\n- Switch to Redis"
+    save(index, "Current", decisions=["Keep SQLite"], unconfirmed=[idea])
+    source = brief(index)["sources"][0]
+    assert source["decisions"] == "- Keep SQLite"
+    assert "Switch to Redis" in source["unconfirmed"]
+
+
+def test_old_checkpoint_preserves_unconfirmed_headings_and_appends(index):
+    text = (
+        "## Current state\n\nApproved\n\n## Unconfirmed ideas\n\n- Draft\n\n"
+        "## Decisions\n\n- Try Redis\n\n## Source\n\nchat\n\n"
+        "## Update 2026-12-01\n\nLatest change\n## Decisions\n- Example"
+    )
+    saved = write(index, "Old.md", text, type="project-checkpoint")
+    before = saved.read_bytes()
+    data = brief(index)["sources"][0]
+    assert "decisions" not in data
+    assert "Redis" in data["unconfirmed"] and "Latest" not in data["unconfirmed"]
+    assert "Latest change" in data["updates"] and "Example" in data["updates"]
+    assert saved.read_bytes() == before
+
+
+def test_empty_card_does_not_hide_decisions(index):
+    write(index, "02_Projects/Demo.md", "", type="project")
+    write(index, "Decision.md", "Ship by Friday", type="decision")
+    write(index, "Other.md", "Not ours", type="project", project="Other")
+    (source,) = brief(index)["sources"]
+    assert source["citation"].startswith("Decision.md:")
+    assert "Ship by Friday" in source["text"]
+    assert "from" not in source
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~~"])
+def test_fenced_heading_does_not_override_real_link(index, fence):
+    write(index, "Root.md", "See [[Plan]]", type="project")
+    write(index, "Plan.md", "Launch on Friday")
+    assert paths(brief(index)) == ["Root.md", "Plan.md"]
+    write(index, "Snippet.md", f"{fence}python\n# Plan\nprint(1)\n{fence}\n# A real title")
+    assert paths(brief(index)) == ["Root.md", "Plan.md"]
+    assert not doctor(index)["graph"]["ambiguous"]
+    assert index.get("Snippet.md")["title"] == "A real title"
+
+
+def test_exact_yaml_topic_survives_partial_word_match(index):
+    write(index, "Language.md", "Use past tense", topic="English grammar")
+    assert paths(brief(index, topic="English grammar")) == ["Language.md"]
+    write(index, "Travel.md", "English breakfast")
+    write(index, "Other.md", "Other work", project="Other", topic="English grammar")
+    write(index, "Empty.md", " ", topic="English grammar", updated="2026-10-20")
+    result = brief(index, topic="ENGLISH GRAMMAR")
+    assert paths(result)[0] == "Language.md" and "Other.md" not in paths(result)
+    assert "Use past tense" in result["sources"][0]["text"]
+
+
+def test_normalized_link_and_heading_only_match(index):
+    write(index, "Start.md", "See [[A/../Target]]", type="project")
+    write(index, "Target.md", "Introductory context.\n" * 65 + "## v0.4.0\n\nChanges")
+    assert paths(brief(index)) == ["Start.md", "Target.md"]
+    assert "v0.4.0" in brief(index, topic="v0.4.0")["sources"][0]["text"]
+
+
+def test_stale_title_from_old_index_repaired_without_reindexing_other_notes(index):
+    write(index, "Root.md", "[[Plan]]", type="project")
+    write(index, "Plan.md", "Current plan")
+    write(index, "Script.md", "```python\n# Plan\n```")
+    index.sync()
+    with index.connect() as db:
+        db.execute("UPDATE notes SET title='Plan' WHERE path='Script.md'")
+    report = index.sync()
+    assert (report.indexed, report.unchanged) == (1, 2)
+    assert paths(brief(index)) == ["Root.md", "Plan.md"]
+    hits = index.search("Plan", refresh=False).hits
+    assert {h.title for h in hits if h.path == "Script.md"} == {"Script"}
+    assert index.sync().unchanged == 3
+
+
+def test_latest_correction_has_priority_in_tiny_briefs(index):
+    item = save(index, "Old summary " * 120, decisions=["Original " * 50])
+    state = Proposals(index)
+    for value in ("Use PostgreSQL " * 60, "Redis " * 60):
+        update = state.update(item["note_id"], Changes(append=value), "test")
+        state.approve(update["id"])
+    result = brief(index, token_budget=512)
+    assert len(rendered(result)) <= 512 and result["truncated"]
+    assert "Redis" in result["sources"][0]["updates"]
+
+
+def test_legacy_idea_headings_are_readable_and_resave_is_idempotent(index):
+    item = ProjectCheckpoint(
+        project="Demo", source="chat", summary="Current", unconfirmed=["Try\n## Decisions\n- Redis"]
+    )
+    projects = Projects(index)
+    saved = projects.save(item, apply=True)
+    path = index.settings.vault / saved["path"]
+    path.write_text(path.read_text().replace(" ## Decisions", "## Decisions"))
+    original = path.read_bytes()
+    assert "decisions" not in brief(index)["sources"][0]
+    assert "Redis" in brief(index)["sources"][0]["unconfirmed"]
+    assert projects.save(item, apply=True)["duplicate"]
+    assert path.read_bytes() == original
+
+
+def test_corrected_session_agrees_across_cli_and_read_only_mcp(index, tmp_path):
+    item = save(index, "Use SQLite", unconfirmed=["Draft\n## Decisions\n- Try Redis"])
+    state = Proposals(index)
+    update = state.update(item["note_id"], Changes(append="Use PostgreSQL"), "local:test")
+    state.approve(update["id"])
+    config = tmp_path / "config.toml"
+    config.write_text('vault = "vault"\ndata_dir = "data"\n')
+    before = (index.settings.vault / item["path"]).read_bytes()
+    command = [sys.executable, "-m", "memory_bridge.cli", "--config", str(config)]
+    cli = json.loads(subprocess.check_output([*command, "project", "context", "Demo", "--compact"]))
+    source = cli["sources"][0]
+    assert "decisions" not in source and "Redis" in source["unconfirmed"]
+    assert "PostgreSQL" in source["updates"]
+
+    async def run():
+        async with project_server(config, "--read-only") as client:
+            result = await client.call_tool(
+                "memory_project_context", {"project": "Demo", "compact": True}
+            )
+            assert not result.isError
+            assert result.structuredContent == json.loads(result.content[0].text) == cli
+
+    anyio.run(run)
+    assert (index.settings.vault / item["path"]).read_bytes() == before

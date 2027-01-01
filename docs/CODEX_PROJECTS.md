@@ -112,7 +112,10 @@ The installed Codex instructions prefer a compact call. Omitting all options
 still returns a full handoff for existing clients. If a topic returns
 `no_match: true`, report the lack of evidence and check `warnings`.
 In the compact result, read `sources` in order. The first handoff can include
-`state`, `next`, `blockers`, `decisions`, `completed`, `goal` and `unconfirmed`.
+`updates`, `state`, `next`, `blockers`, `decisions`, `completed`, `goal` and
+`unconfirmed`. Approved additions appear in `updates`, newest first. Check
+them for corrections to the original state before acting on a decision.
+Headings quoted inside an unconfirmed idea remain part of that idea.
 Each linked source names a relationship in `via`. Its `from` points to a source
 number starting at 1. Quote the exact `citation` for each fact you use. To
 check an excerpt, give the path before the final `:L` to `memory_get`.
@@ -124,7 +127,9 @@ another project includes its own `project`. Only request these connections
 when the user asks for them. A related decision may apply to a different case.
 
 The topic option searches within the project, including prior sessions marked
-`historical: true`. It skips live Git. An ordinary compact resume omits earlier
+`historical: true`. An exact YAML `topic` match with a nonempty body takes
+priority over a partial text match. Topic searches skip live Git.
+An ordinary compact resume omits earlier
 sessions. If configured, Git adds the relation, counts, dirty flags and up to
 two review hints. Each hint refers to a physical line of the first source
 and may include short commit IDs and file names. Verify these against the

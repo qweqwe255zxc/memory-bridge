@@ -10,6 +10,7 @@ from memory_bridge.diagnostics import doctor
 from memory_bridge.embeddings import EmbeddingError
 from memory_bridge.index import MemoryIndex
 from memory_bridge.models import SearchFilters
+from memory_bridge.projects import Projects
 from memory_bridge.vault import Vault, VaultError, chunk_markdown
 
 from .conftest import write_note
@@ -411,3 +412,37 @@ def test_identifiers_and_versions_require_literal_evidence_even_with_strong_vect
         assert not index.search(term).hits
     for term in ("BUILD12345", "api_worker", "Feature4747", "граф v0.4.10", "0.4.10"):
         assert index.search(term).hits[0].path == "Older.md"
+
+
+@pytest.mark.parametrize("literal", ["v0.4.0", "api_123", "файл_234"])
+def test_literal_across_chunk_boundary_has_correct_excerpt_and_citation(index, literal):
+    path = index.settings.vault / "Log.md"
+    prefix = "x" * (index.settings.chunk_chars - 4) + " "
+    path.write_text(f"---\nproject: Demo\n---\nIntro\n{prefix}{literal} released\nLast line\n")
+    result = index.search(literal)
+    assert result.mode == "lexical" and result.hits
+    hit = result.hits[0]
+    assert literal in hit.text and len(hit.text) <= index.settings.chunk_chars
+    assert hit.start_line <= 5 <= hit.end_line
+    assert literal in index.context(literal, 512).markdown
+    brief = Projects(index).context("Demo", topic=literal, token_budget=512)
+    assert literal in brief["sources"][0]["text"]
+    assert brief["sources"][0]["citation"].startswith("Log.md:L5-L")
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "term"),
+    [
+        ("api_123", "4", "api_123"),
+        ("api", "_1234", "_1234"),
+        ("v0.4.1", "0", "v0.4.1"),
+        ("x", "v0.4.1", "v0.4.1"),
+        ("v0.4.0", ".1", "0.4.0"),
+    ],
+)
+def test_literal_does_not_stop_at_a_chunk_boundary(index, left, right, term):
+    prefix = "x" * (index.settings.chunk_chars - len(left) - 1) + " "
+    path = index.settings.vault / "Log.md"
+    path.write_text(f"---\nproject: Demo\n---\n{prefix}{left}{right}\n")
+    assert not index.search(term).hits
+    assert Projects(index).context("Demo", topic=term)["no_match"]

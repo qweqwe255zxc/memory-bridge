@@ -5,7 +5,7 @@ from __future__ import annotations
 import heapq
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Any
 
@@ -28,8 +28,9 @@ SECTIONS = {
 HEADINGS = {
     "## " + translator(lang)(heading): field
     for lang in ("en", "ru")
-    for field, heading in SECTIONS.items()
+    for field, heading in {**SECTIONS, "source": "Source"}.items()
 }
+UPDATE = re.compile(r"## Update (\d{4}-\d{2}-\d{2})")
 
 
 def _size(result: dict) -> int:
@@ -37,16 +38,43 @@ def _size(result: dict) -> int:
     return len(json.dumps(result, ensure_ascii=False, indent=2).encode()) + 1
 
 
-def _sections(note: Note) -> dict[str, str]:
-    """Use the actual body, including manual edits, rather than a cached frontmatter summary."""
-    fields = {}
+def checkpoint_lines(note: Note) -> Iterator[tuple[int, str, str, bool]]:
+    """Share physical line numbers and section boundaries with Git review hints."""
     section = None
-    for line, fenced in markdown_lines(note.text):
+    for number, (line, fenced) in enumerate(markdown_lines(note.text), note.body_start_line):
         if not fenced and line.startswith("## "):
-            section = HEADINGS.get(line.rstrip())
-        elif section and line.strip():
+            heading = HEADINGS.get(line.rstrip())
+            # In older saved sessions the last user section could contain raw
+            # Markdown headings. Only the source footer follows unconfirmed ideas.
+            if section == "unconfirmed" and heading != "source":
+                yield number, section, line, fenced
+                continue
+            if update := UPDATE.fullmatch(line.rstrip()):
+                section = "updates"
+                yield number, "update_date", update[1], False
+                continue
+            if section not in ("updates", "source"):
+                section = heading
+                continue
+        if section and section != "source" and line.strip():
+            yield number, section, line, fenced
+
+
+def _sections(note: Note) -> dict[str, str]:
+    """Use the body, including approved appends and manual edits, for compact resumes."""
+    fields: dict[str, list[str]] = {}
+    updates: list[list[str]] = []
+    for _, section, line, _ in checkpoint_lines(note):
+        if section == "update_date":
+            updates.append([line])
+        elif section == "updates":
+            updates[-1].append(line.strip())
+        else:
             fields.setdefault(section, []).append(line.strip())
-    return {key: "\n".join(fields[key]) for key in SECTIONS if key in fields}
+    # Keep the newest correction visible even when only one section fits.
+    if updates:
+        fields["updates"] = ["\n".join(part) for part in reversed(updates)]
+    return {key: "\n".join(fields[key]) for key in ("updates", *SECTIONS) if key in fields}
 
 
 def _handoff(fields: dict[str, str], length: int) -> dict:
@@ -158,7 +186,7 @@ def _add_handoff(result: dict, base: dict, fields: dict[str, str], budget: int) 
             if any(result["sources"][-1][k] != v for k, v in fields.items()):
                 result["truncated"] = True
             return True
-        # With a tiny budget, preserve state and the next step before optional sections.
+        # With a tiny budget, retain corrections, state and the next step first.
         fields.popitem()
     return False
 
@@ -180,12 +208,11 @@ def _focus(
         for path, hit in hits.items()
         if terms.intersection(lexical(hit.text + " " + hit.title).split())
     ]
-    # A frontmatter topic may never appear in the body.
+    # Reserve a seed for exact metadata, even if another note matches a single word.
     tagged = graph.shared.get(("topic", project_key(topic)), set()) & graph.local
-    if tagged and not matches:
-        for path in sorted(tagged, key=lambda p: (graph.nodes[p].updated, p), reverse=True):
-            if graph.read(index.vault, path).text.strip():
-                return [path], {}
+    for path in sorted(tagged, key=lambda p: (graph.nodes[p].updated, p), reverse=True):
+        if graph.read(index.vault, path).text.strip():
+            return list(dict.fromkeys([path, *matches]))[:2], hits
     return matches[:2] or list(hits)[:1], hits
 
 

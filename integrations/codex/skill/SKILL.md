@@ -43,6 +43,8 @@ Request a full handoff without options for detailed history, full Git evidence
 or servers without compact support.
 Use `cross_project=true` only if the user requests links to other projects.
 Keep those sources separate. Check `historical`, `truncated` and `warnings`.
+Read `updates` newest first for corrections to the original `state` or
+`decisions`. Keep `unconfirmed` ideas separate from accepted decisions.
 Follow `from` as a one-based source number and cite each used source verbatim.
 Also fetch relevant saved context at the beginning of substantial work in a known
 project, using the current workspace/project identity to find the match. Do not

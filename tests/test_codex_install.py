@@ -52,6 +52,7 @@ def test_codex_install_preserves_existing_settings_and_is_idempotent(tmp_path: P
     assert 'memory_project_context(project="X", topic=' in skill
     assert 'project context "Project name" --compact' in skill
     assert "no_match" in skill and "warnings" in skill
+    assert "`updates`" in skill and "`unconfirmed`" in skill
     assert "memory_project_context(compact=true)" in instructions.read_text()
 
 

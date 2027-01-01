@@ -8,8 +8,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from . import git_bindings, git_context
-from .brief import build_brief
-from .graph import NoteGraph
+from .brief import build_brief, checkpoint_lines
+from .graph import NoteGraph, project_nodes
 from .i18n import translator
 from .index import MemoryIndex, lexical
 from .models import (
@@ -18,7 +18,6 @@ from .models import (
     is_archived,
     project_identity,
     project_key,
-    session_order,
     updated_at,
 )
 from .proposals import Proposals
@@ -64,11 +63,21 @@ class ProjectCheckpoint(BaseModel):
     def title(self, language: str) -> str:
         return f"{self.project}: {translator(language)('session summary')}"
 
-    def markdown(self, language: str = "en") -> str:
+    def markdown(self, language: str = "en", *, legacy: bool = False) -> str:
+        def content(value: str) -> str:
+            # Reserve column-zero section headings for the template. Indenting a
+            # quoted heading keeps its Markdown readable without changing line numbers.
+            if legacy or "## " not in value:
+                return value
+            return "".join(
+                " " + line if not fenced and line.startswith("## ") else line
+                for line, fenced in markdown_lines(value, keepends=True)
+            )
+
         tr = translator(language)
-        sections = [f"## {tr('Current state')}\n\n{self.summary}"]
+        sections = [f"## {tr('Current state')}\n\n{content(self.summary)}"]
         if self.goal:
-            sections.append(f"## {tr('Project goal')}\n\n{self.goal}")
+            sections.append(f"## {tr('Project goal')}\n\n{content(self.goal)}")
         for heading, values in (
             (tr("Completed and verified"), self.completed),
             (tr("Decisions"), self.decisions),
@@ -78,18 +87,14 @@ class ProjectCheckpoint(BaseModel):
             (tr("Unconfirmed ideas"), self.unconfirmed),
         ):
             if values:
-                sections.append(f"## {heading}\n\n" + "\n".join(f"- {v}" for v in values))
-        sections.append(f"## {tr('Source')}\n\n{self.source}")
+                sections.append(f"## {heading}\n\n" + "\n".join(f"- {content(v)}" for v in values))
+        sections.append(f"## {tr('Source')}\n\n{content(self.source)}")
         return "\n\n".join(sections) + "\n"
 
 
 def _review_hints(note: Note, git: dict[str, Any]) -> list[dict[str, Any]]:
     """Point to relevant bullet lines without treating a match as proof of completion."""
-    headings = {
-        "## " + translator(lang)(heading): field
-        for lang in ("en", "ru")
-        for heading, field in (("Decisions", "decisions"), ("Next steps", "next_steps"))
-    }
+    sections = {"decisions": "decisions", "next": "next_steps"}
     commits = [(c["sha"], set(lexical(c["subject"]).split())) for c in git.get("commits", [])]
     paths = [*git.get("changed_files", []), *(f["path"] for f in git.get("working_tree", []))]
     if not paths and not commits:
@@ -100,13 +105,8 @@ def _review_hints(note: Note, git: dict[str, Any]) -> list[dict[str, Any]]:
         if p != "[redacted]"
     }
     hints = []
-    section = None
-    for number, (line, fenced) in enumerate(markdown_lines(note.text), note.body_start_line):
-        if fenced:
-            continue
-        if line.startswith("## "):
-            section = headings.get(line.rstrip())
-        if not section or not line.startswith("- "):
+    for number, section, line, fenced in checkpoint_lines(note):
+        if fenced or section not in sections or not line.startswith("- "):
             continue
         terms = {word for word in lexical(line).split() if len(word) >= 3}
         matches = [sha for sha, words in commits if len(terms & words) >= 2]
@@ -114,7 +114,7 @@ def _review_hints(note: Note, git: dict[str, Any]) -> list[dict[str, Any]]:
         if matches or files:
             hints.append(
                 {
-                    "section": section,
+                    "section": sections[section],
                     "citation": f"{note.path}:L{number}",
                     "commits": matches,
                     "files": files[:5],
@@ -149,7 +149,7 @@ class Projects:
             rows = db.execute(
                 "SELECT path,digest FROM notes WHERE path GLOB '02_Projects/*'"
             ).fetchall()
-        notes = []
+        visible = {}
         for row in rows:
             try:
                 note = self.index.vault.read(row["path"])
@@ -159,27 +159,25 @@ class Projects:
             if note.digest != row["digest"]:
                 report.skipped_paths.add(row["path"])
                 continue
-            if not include_archived and is_archived(note.metadata):
-                continue
-            name = str(note.metadata.get("project", note.title))
-            identity = str(note.metadata.get("project_id", project_identity(name)))
-            notes.append({"note": note, "project": name, "project_id": identity})
-        notes.sort(
-            key=lambda n: session_order(n["note"].path, updated_at(n["note"].metadata)),
-            reverse=True,
+            visible[note.path] = note
+        nodes = project_nodes(
+            ((n.path, n.title, n.digest, n.metadata) for n in visible.values()),
+            include_archived=include_archived,
         )
+        notes = [
+            {"note": visible[n.path], "project": n.project, "project_id": n.identity}
+            for n in sorted(nodes.values(), key=lambda n: n.resume_order, reverse=True)
+        ]
         return notes, report
 
     def list(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
-        grouped: dict[str, dict[str, Any]] = {}
+        grouped: dict[tuple[str, str], dict[str, Any]] = {}
         notes, report = self._notes(include_archived=include_archived)
-        # Stable partition preserves date order within each type. As in context(),
-        # only use a registration or project card when no checkpoint is available.
-        notes.sort(key=lambda item: item["note"].metadata.get("type") != "project-checkpoint")
         for item in notes:
             identity, note = item["project_id"], item["note"]
-            if identity not in grouped:
-                grouped[identity] = {
+            owner = identity, project_key(item["project"])
+            if owner not in grouped:
+                grouped[owner] = {
                     "project_id": identity,
                     "project": item["project"],
                     "note_id": note.note_id,
@@ -193,9 +191,9 @@ class Projects:
                         identity, note.metadata, self.index.settings.project_stale_days
                     ),
                 }
-            grouped[identity]["notes"] += 1
+            grouped[owner]["notes"] += 1
             if note.metadata.get("type") == "project-checkpoint":
-                grouped[identity]["checkpoints"] += 1
+                grouped[owner]["checkpoints"] += 1
         return sorted(
             grouped.values(),
             key=lambda p: updated_at({"updated": p["latest_updated"]}),
@@ -210,11 +208,9 @@ class Projects:
             safe_content(checkpoint.model_dump(), language)
         identity = project_identity(checkpoint.project)
         # Normalize the project name to the existing spelling when resuming by name.
-        matches = [
-            p
-            for p in self.list(include_archived=True)
-            if project_key(p["project"]) == project_key(checkpoint.project)
-        ]
+        projects = self.list(include_archived=True)
+        key = project_key(checkpoint.project)
+        matches = [p for p in projects if project_key(p["project"]) == key]
         if len({p["project_id"] for p in matches}) > 1:
             raise ValueError("Ambiguous project name; use a distinct project name")
         if matches:
@@ -222,6 +218,8 @@ class Projects:
             if not re.fullmatch(r"[\w-]{1,100}", identity):
                 raise ValueError("Existing project id is invalid; inspect its frontmatter")
             checkpoint = checkpoint.model_copy(update={"project": matches[0]["project"]})
+        if any(p["project_id"] == identity and project_key(p["project"]) != key for p in projects):
+            raise ValueError("Ambiguous project id; inspect the project notes before saving")
         canonical = checkpoint.model_dump_json()
         git_info = {}
         warnings = []
@@ -262,8 +260,11 @@ class Projects:
             if existing is not None:
                 # The payload hash predates localization. Accept only exact known renderings.
                 expected = {
-                    f"# {checkpoint.title(lang)}\n\n{checkpoint.markdown(lang)}".strip()
+                    (
+                        f"# {checkpoint.title(lang)}\n\n" + checkpoint.markdown(lang, legacy=old)
+                    ).strip()
                     for lang in ("en", "ru")
+                    for old in (False, True)
                 }
                 if (
                     existing.metadata.get("checkpoint_hash") != digest
@@ -379,7 +380,7 @@ class Projects:
             for n in notes
             if n["project_id"] == project or project_key(n["project"]) == project_key(project)
         ]
-        identities = {n["project_id"] for n in matches}
+        identities = {(n["project_id"], project_key(n["project"])) for n in matches}
         if not matches:
             raise VaultError("Project not found or excluded; list projects before choosing one")
         if len(identities) != 1:

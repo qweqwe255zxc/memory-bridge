@@ -20,6 +20,8 @@ from memory_bridge.projects import ProjectCheckpoint, Projects, project_identity
 from memory_bridge.proposals import Changes, Proposals
 from memory_bridge.vault import VaultError
 
+from .conftest import write_project_note
+
 
 def checkpoint(project: str = "Library", summary: str = "Started the catalog editor"):
     return ProjectCheckpoint(
@@ -511,3 +513,46 @@ def test_stale_session_warnings_on_resume_topic_and_list(settings):
     projects.save(checkpoint(summary="Newer"), apply=True)
     assert not projects.context("Library", compact=True)["warnings"]
     assert not projects.list()[0]["warnings"]
+
+
+def test_custom_project_id_is_reused_for_name_only_note(index):
+    write_project_note(
+        index, "02_Projects/Demo.md", "See [[Manual]]", type="project", project_id="legacy"
+    )
+    write_project_note(index, "02_Projects/legacy/Manual.md", "Storage rules")
+    projects = Projects(index)
+    assert len(projects.context("Demo", compact=True)["sources"]) == 2
+    assert projects.context("Demo")["path"] == "02_Projects/Demo.md"
+    assert projects.save(checkpoint("Demo"), apply=True)["project_id"] == "legacy"
+    assert projects.list()[0]["notes"] == 3
+    assert projects.context("legacy")["project"] == "Demo"
+
+    write_project_note(
+        index, "02_Projects/Other.md", "Different", type="project", project_id="other"
+    )
+    with pytest.raises(ValueError, match="Ambiguous"):
+        projects.save(checkpoint("Demo", "More progress"), apply=True)
+
+
+@pytest.mark.parametrize("metadata", ["", "---\nproject: null\n---\n"])
+def test_plain_folder_note_is_not_a_separate_project(index, metadata):
+    projects = Projects(index)
+    item = projects.save(checkpoint("Demo", "See [[Manual]]"), apply=True)
+    path = f"02_Projects/{item['project_id']}/Manual.md"
+    (index.settings.vault / path).write_text(metadata + "Storage rules\n", encoding="utf-8")
+    assert path in str(projects.context("Demo", compact=True))
+    (entry,) = projects.list()
+    assert entry["project"] == "Demo" and entry["notes"] == 2
+    assert projects.context("Demo")["latest_note_id"] == item["note_id"]
+
+
+def test_custom_project_id_with_two_owners_never_combines_sessions(index):
+    for name in ("One", "Two"):
+        write_project_note(index, f"02_Projects/{name}.md", name, project=name, project_id="shared")
+    projects = Projects(index)
+    for compact in (False, True):
+        with pytest.raises(VaultError, match="Ambiguous"):
+            projects.context("shared", compact=compact)
+    with pytest.raises(ValueError, match="Ambiguous"):
+        projects.save(checkpoint("One"), apply=True)
+    assert not list(index.settings.vault.rglob("Sessions"))

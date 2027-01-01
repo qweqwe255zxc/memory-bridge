@@ -199,13 +199,15 @@ def _node(
     )
 
 
-def project_nodes(rows: Iterable[tuple[str, str, str, dict]]) -> dict[str, Node]:
+def project_nodes(
+    rows: Iterable[tuple[str, str, str, dict]], *, include_archived: bool = False
+) -> dict[str, Node]:
     owners: dict[str, dict[str, str]] = defaultdict(dict)
     registered_ids: dict[str, set[str]] = defaultdict(set)
     active = []
     for row in rows:
         meta = row[3]
-        if is_archived(meta):
+        if not include_archived and is_archived(meta):
             continue
         active.append(row)
         name, identity = meta.get("project"), meta.get("project_id")
@@ -234,8 +236,14 @@ class NoteGraph:
             raise VaultError("Project not found or excluded; list projects before choosing one")
         if len({n.owner for n in matches}) != 1:
             raise VaultError("Ambiguous project name; select its exact project_id")
-        self.root = max(matches, key=lambda n: n.resume_order)
         self.history = self._history()
+        # An empty project card still identifies the project, but cannot serve
+        # as a cited source. Never substitute a previous session for the latest.
+        nonempty = {row[0] for row in db.execute("SELECT DISTINCT path FROM chunks")}
+        self.root = max(
+            (n for n in matches if n.path not in self.history),
+            key=lambda n: (n.path in nonempty, n.resume_order),
+        )
         # Registrations are useful only before the first session or card.
         self.local = {n.path for n in matches if n.kind != "project-registration" or n == self.root}
         eligible = set(self.local)

@@ -325,3 +325,13 @@ def test_git_hints_ignore_fenced_decision_examples_and_keep_line_numbers(project
     assert full["section"] == "next_steps"
     assert full["citation"].endswith(f":L{compact['line']}")
     assert lines[compact["line"] - 1] == "- Review app.py"
+
+
+def test_git_hints_do_not_treat_legacy_ideas_as_decisions(projects, repo):
+    item = checkpoint(unconfirmed=["Draft\n## Decisions\n- Consider app.py"])
+    saved = projects.save(item, apply=True)
+    path = projects.index.vault.root / saved["path"]
+    path.write_text(path.read_text().replace(" ## Decisions", "## Decisions"))
+    (repo / "app.py").write_text("changed")
+    assert not projects.context("Demo")["git"]["review"]
+    assert "review" not in projects.context("Demo", compact=True)["git"]

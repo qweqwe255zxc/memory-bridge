@@ -6,10 +6,11 @@ import re
 import sqlite3
 import threading
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from itertools import accumulate
+from itertools import accumulate, groupby
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -59,7 +60,7 @@ def literal_pattern(query: str) -> re.Pattern[str] | None:
     return None
 
 
-def _contains_literal(row: sqlite3.Row, pattern: re.Pattern[str]) -> bool:
+def _contains_literal(row: sqlite3.Row | dict, pattern: re.Pattern[str]) -> bool:
     aliases = json.loads(row["metadata"]).get("aliases") or []
     if isinstance(aliases, str):
         aliases = [aliases]
@@ -223,7 +224,8 @@ class MemoryIndex:
                     db.execute("INSERT OR REPLACE INTO meta VALUES('graph',?)", (graph.VERSION,))
                 missing_terms = graph.missing_paths(db)
                 known = {
-                    r["path"]: r["digest"] for r in db.execute("SELECT path,digest FROM notes")
+                    path: (digest, title)
+                    for path, digest, title in db.execute("SELECT path,digest,title FROM notes")
                 }
                 visible = set()
                 for path in paths:
@@ -241,7 +243,9 @@ class MemoryIndex:
                             report.warnings.append(f"{path}: {exc}")
                         continue
                     visible.add(path)
-                    if known.get(path) == note.digest:
+                    # Repair titles inferred from code fences by older clients
+                    # without re-embedding other notes in the vault.
+                    if known.get(path) == (note.digest, note.title):
                         if path in missing_terms:
                             graph.index_terms(db, note)
                         report.unchanged += 1
@@ -357,6 +361,43 @@ class MemoryIndex:
             return False
         return True
 
+    def _literal_rows(
+        self, rows: Iterable[sqlite3.Row], pattern: re.Pattern[str]
+    ) -> Iterator[sqlite3.Row | dict]:
+        # Long lines start a new chunk. All their pieces share the same physical
+        # start line. Test the original boundaries, including whitespace skipped
+        # by the chunker, before cutting a bounded excerpt for the result.
+        for path, document in groupby(rows, itemgetter("path")):
+            lines = None
+            for start, group in groupby(document, itemgetter("start_line")):
+                pieces = list(group)
+                row = pieces[0]
+                if len(pieces) > 1:
+                    if lines is None:
+                        try:
+                            note = self.vault.read(path)
+                        except VaultError:
+                            break
+                        if note.digest != row["digest"]:
+                            break
+                        lines = note.text.splitlines(keepends=True)
+                        offset = note.body_start_line
+                    end = pieces[-1]["end_line"]
+                    text = "".join(lines[start - offset : end - offset + 1])
+                    match = pattern.search(text)
+                    if match:
+                        size = max(self.settings.chunk_chars, len(match[0]))
+                        text, first, last = passage_window(text, start, set(), pattern)(size)
+                        yield dict(row, text=text, start_line=first, end_line=last)
+                        continue
+                    # Title, tag and alias matches may still qualify, but a partial
+                    # identifier in the first piece cannot qualify on its own.
+                    if not _contains_literal(dict(row, text=""), pattern):
+                        continue
+                elif not _contains_literal(row, pattern):
+                    continue
+                yield row
+
     def search(
         self,
         query: str,
@@ -388,23 +429,29 @@ class MemoryIndex:
         ranks: dict[int, float] = {}
         with self.connect() as db:
             db.execute("BEGIN")
-            rows = {
-                r["id"]: r
+            candidates = (
+                r
                 for r in db.execute(
                     "SELECT c.*,n.note_id,n.title,n.digest,n.tags,n.metadata "
-                    "FROM chunks c JOIN notes n USING(path)"
+                    "FROM chunks c JOIN notes n USING(path) ORDER BY c.id"
                 )
                 if (scope is None or scope.get(r["path"]) == r["digest"])
                 and self._matches(r, filters)
-                and (literal is None or _contains_literal(r, literal))
-            }
+            )
+            if literal:
+                candidates = self._literal_rows(candidates, literal)
+            rows = {r["id"]: r for r in candidates}
             expression = " OR ".join('"' + t + '"' for t in tokens)
             lexical_rows = db.execute(
                 "SELECT rowid FROM search WHERE search MATCH ? ORDER BY bm25(search,4.0,2.0,1.0)",
                 (expression,),
             )
-            filtered = [r[0] for r in lexical_rows if r[0] in rows][:200]
-            for rank, identity in enumerate(filtered, 1):
+            filtered = [r[0] for r in lexical_rows if r[0] in rows]
+            if literal and len(filtered) < 200:
+                # A split token may be absent from both FTS entries.
+                ranked = set(filtered)
+                filtered.extend(identity for identity in rows if identity not in ranked)
+            for rank, identity in enumerate(filtered[:200], 1):
                 ranks[identity] = 1 / (60 + rank)
             if use_model and self.embedder and rows:
                 try:

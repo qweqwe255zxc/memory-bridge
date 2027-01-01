@@ -70,6 +70,9 @@ A query containing a three-part version requires that version in the title,
 alias, tag or matching passage (the leading `v` is optional). Standalone
 identifiers with digits or underscores also use literal matching. These
 lookups and punctuation-only queries skip the model.
+If a long line spans multiple chunks, literal checks use the physical line
+to verify both ends of the match. A short excerpt keeps the original line
+numbers, even when no individual chunk contains the whole identifier.
 
 With a configured provider, a semantic search fills missing passage vectors for
 the current model before ranking. This includes changes already picked up by
@@ -106,6 +109,9 @@ The next sync repairs missing rows even when the file hash is unchanged.
 Each note contributes up to 512 unique terms
 of at most 512 characters each. Targets remain unresolved until lookup, so
 adding or renaming a target does not require editing referring notes.
+The first visible level-one heading outside fenced code supplies a missing
+title. Sync repairs an incorrectly inferred title even if the file hash is
+unchanged. Other notes keep their existing vectors.
 
 A lookup uses a snapshot of active notes. The project comes from `project`,
 a known `project_id`, or a project folder or top-level card in `02_Projects`.
@@ -122,6 +128,10 @@ Sessions in `02_Projects` take priority over copies elsewhere in the vault.
 Headings inside fenced examples cannot introduce new decision or task sections.
 It can also include project cards, decisions, tasks and mistakes. A topic
 lookup starts from project-scoped search hits or a matching YAML topic.
+An exact topic gets the first slot even when another note contains one of
+the query words. Empty cards can establish ownership without displacing a
+nonempty source. Project lists, saves and resumes share the same rules for
+resolving project folders and custom IDs.
 Only missing vectors for the selected project are computed. A semantic
 match can be approximate. Always verify its relevance from the actual text.
 

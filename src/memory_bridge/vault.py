@@ -53,7 +53,7 @@ def markdown_lines(text: str, *, keepends: bool = False) -> Iterator[tuple[str, 
         if marker:
             if fence is None:
                 fence = marker[1]
-            elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
+            elif marker[1].startswith(fence) and not line[marker.end() :].strip():
                 fence = None
         yield line, marker is not None or fence is not None
 
@@ -244,8 +244,15 @@ class Vault:
         title = metadata.get("title")
         if title is not None and not isinstance(title, str):
             raise VaultError("title must be a string")
-        match = re.search(r"^#\s+(.+)$", body, re.MULTILINE)
-        title = title or (match.group(1) if match else PurePosixPath(relative).stem)
+        if not title:
+            title = next(
+                (
+                    line[2:].strip()
+                    for line, fenced in markdown_lines(body)
+                    if not fenced and line.startswith(("# ", "#\t")) and line[2:].strip()
+                ),
+                PurePosixPath(relative).stem,
+            )
         tags = strings(metadata.get("tags"))
         aliases = strings(metadata.get("aliases"))
         inline = re.findall(r"(?<![\w#])#([\w/-]+)", body)
